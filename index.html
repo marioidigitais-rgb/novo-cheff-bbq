@@ -315,6 +315,15 @@ td.neg{color:var(--red);font-weight:700}
 .admin .primary,.admin .btn.primary{background:#e8531c!important;color:#fff!important;border:0}
 .admin .primary:hover{filter:brightness(.94)}
 .admin .ghost:hover{border-color:#e8531c;color:#e8531c}
+.admin .pdv-kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:0 0 14px}
+.admin .pdv-kpi{background:#fff;border:1px solid #ebe5dc;border-radius:16px;padding:14px 16px;box-shadow:0 2px 10px #0000000a}
+.admin .pdv-kpi small{display:block;color:#7a7a84;font-size:12px}
+.admin .pdv-kpi b{display:block;font-size:22px;color:#1f1f24;margin-top:4px}
+.admin .pdv-kpi.hot{background:linear-gradient(135deg,#e8531c,#ff9a3c);border:0}
+.admin .pdv-kpi.hot small,.admin .pdv-kpi.hot b{color:#fff}
+.admin .orderCard{border-radius:16px;border:1px solid #ebe5dc;background:#fff;box-shadow:0 2px 10px #0000000a}
+.admin .actions-btn{background:#1f1f24!important;color:#fff!important;border:0!important;border-radius:10px!important}
+.admin .actions-btn:hover{filter:brightness(1.2)}
 #fabSave{background:#e8531c!important;box-shadow:0 6px 18px #e8531c66!important}
 </style>
 </head>
@@ -2162,12 +2171,21 @@ function renderCaixaNav(){
  return `<button class="tab ${tab==='caixa'?'active':''}" data-tab="caixa">💰 Operações de Caixa <span class="nav-chevron ${caixaOpenNav?'open':''}">▾</span></button>${caixaOpenNav?`<div class="report-subnav"><div class="cash-nav-state"><span class="cash-dot ${db.cash.open?'dot-open':'dot-closed'}"></span>Caixa ${db.cash.open?'Aberto':'Fechado'}</div><button class="subtab ${tab==='caixa'&&caixaViewCur==='pedidos_abertos'?'active':''}" data-caixa-view="pedidos_abertos">📄 Pedidos em Aberto</button><button class="subtab" data-caixa-action="toggle">${db.cash.open?'🔒 Fechar Caixa':'🔓 Abrir Caixa'}</button><button class="subtab" data-caixa-action="entrada">➕ Inserir Dinheiro</button><button class="subtab" data-caixa-action="saida">➖ Retirar Dinheiro</button><button class="subtab" data-caixa-action="diaria">💵 Pagar diária</button><button class="subtab ${tab==='caixa'&&caixaViewCur==='historico'?'active':''}" data-caixa-view="historico">🕓 Histórico</button></div>`:''}`;
 }
 function adminNav(){window.navOpen=window.navOpen||{};const reportsOpen=!!window.navOpen.relatorios,cadastroOpen=!!window.navOpen.cadastro;return `<div class="section">Operação</div><button class="tab ${tab==='resumo'?'active':''}" data-tab="resumo">🏠 Resumo</button><button class="tab ${tab==='pedidos'?'active':''}" data-tab="pedidos">🧾 Pedidos / PDV</button>${renderCaixaNav()}<button class="tab ${tab==='entregas'?'active':''}" data-tab="entregas">🛵 Entregas</button><div class="section">Cadastros</div>${[['estoque','📦 Produtos e Estoque'],['movimentacao','📑 Movimentação']].map(x=>`<button class="tab ${tab===x[0]?'active':''}" data-tab="${x[0]}">${x[1]}</button>`).join('')}<button class="tab ${tab==='cadastro'?'active':''}" data-tab="cadastro">👤 Cadastro <span class="nav-chevron ${cadastroOpen?'open':''}">▾</span></button>${cadastroOpen?`<div class="report-subnav">${[['clientes','Clientes'],['fornecedores','Fornecedores'],['entregadores','Entregadores'],['funcionarios','Funcionários'],['adicionais','Adicionais'],['materias','Matérias-primas'],['receitas','Receitas'],['pagamento','Forma de pagamento'],['taxas','Taxas de entrega'],['cupons','Cupons'],['despesas','Despesas fixas']].map(x=>`<button class="subtab ${tab==='cadastro'&&(window.cadastroView||'clientes')===x[0]?'active':''}" data-cadastro-view="${x[0]}">${x[1]}</button>`).join('')}</div>`:''}<button class="tab ${(tab==='relatorio-vendas'||tab==='vendas-periodo')?'active':''}" data-tab="relatorio-vendas">📈 Relatório Vendas</button><button class="tab ${tab==='relatorios'?'active':''}" data-tab="relatorios">📊 Relatórios <span class="nav-chevron ${reportsOpen?'open':''}">▾</span></button>${reportsOpen?`<div class="report-subnav">${[['vendas','Vendas'],['vendas_dia','Vendas do dia'],['itens_vendidos','Desempenho de produtos'],['entrega','Entrega'],['estoque_valor','Valor estimado do estoque'],['diarias','CMO / Diárias pagas'],['lucro','Lucro do período'],['inadimplentes','Clientes inadimplentes']].map(x=>`<button class="subtab ${tab==='relatorios'&&window.reportView===x[0]?'active':''}" data-report-view="${x[0]}">${x[1]}</button>`).join('')}</div>`:''}<div class="section">Sistema</div><button class="tab ${tab==='config'?'active':''}" data-tab="config">⚙️ Configurações</button>`}
+function pdvKpiHtml(){
+ const today=new Date().toLocaleDateString('en-CA');
+ const todays=(db.orders||[]).filter(o=>o.status!=='cancelado'&&new Date(o.createdAt).toLocaleDateString('en-CA')===today);
+ const sales=todays.reduce((s,o)=>s+(Number(o.total)||0),0);
+ const ticket=todays.length?sales/todays.length:0;
+ const onRoute=(db.orders||[]).filter(o=>o.status==='saiu_entrega').length;
+ return `<div class="pdv-kpis"><div class="pdv-kpi hot"><small>Vendas hoje</small><b>${money(sales)}</b></div><div class="pdv-kpi"><small>Pedidos ativos</small><b>${activeOrdersCount()}</b></div><div class="pdv-kpi"><small>Ticket médio</small><b>${money(ticket)}</b></div><div class="pdv-kpi"><small>Entregas em rota</small><b>${onRoute}</b></div></div>`;
+}
 function renderUnifiedPDV(){
   const hidden=!!window.pdvHideCreate;
   const active=activeOrdersCount();
   return `<div class="pdv-workspace${hidden?' pdv-only':''}">
     <section class="pdv-orders-pane">
       <div class="pdv-pane-head"><h2>Pedidos <span class="tag">${active} ativos</span></h2><button class="pdv-arrow-toggle${hidden?' is-collapsed':''}" id="togglePDVCreate" aria-label="${hidden?'Mostrar Comanda Rápida':'Ocultar Comanda Rápida'}" title="${hidden?'Mostrar Comanda Rápida':'Ocultar Comanda Rápida'}">›</button></div>
+      ${pdvKpiHtml()}
       ${renderOrders(false)}
     </section>
     ${hidden?'':`<aside class="pdv-create-pane">${renderPdv()}</aside>`}
