@@ -282,6 +282,34 @@ td.neg{color:var(--red);font-weight:700}
 .client .top{overflow:hidden}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;600;700&display=swap" rel="stylesheet">
+<style id="layout-brasa-clara">
+.admin{font-family:'Space Grotesk',Arial,sans-serif}
+.admin .top{background:#fff;border-bottom:1px solid var(--line);box-shadow:0 1px 3px #0000000d}
+.admin .brand{font-weight:700;letter-spacing:-.3px}
+.admin .side,.admin .mobile-admin-nav{background:#1f1f24;border-right:0;color:#d8d8de}
+.admin .side .section,.admin .mobile-admin-nav .section{color:#8a8a95}
+.admin .side .tab,.admin .mobile-admin-nav .tab{background:transparent;border:0;color:#a9a9b3;border-radius:10px;text-align:left}
+.admin .side .tab:hover,.admin .mobile-admin-nav .tab:hover{background:#2a2a31;color:#fff}
+.admin .side .tab.active,.admin .mobile-admin-nav .tab.active{background:#e8531c;color:#fff;font-weight:600}
+.admin .side .subtab{color:#a9a9b3;border-radius:8px}
+.admin .side .subtab.active{color:#fff;background:#2e2e36}
+.admin .main{background:var(--bg)}
+.admin .cardbox,.admin .order,.admin .itemrow{background:#fff;border-color:#ebe5dc;border-radius:16px;box-shadow:0 2px 10px #0000000a}
+.admin .btn,.admin .ghost,.admin .primary{border-radius:10px}
+.admin .primary{font-weight:700}
+.admin .pill,.admin .tag{border-radius:20px}
+.admin .side.rail{width:72px;padding:12px 8px}
+.admin .side.rail .lbl,.admin .side.rail .section,.admin .side.rail .nav-chevron,.admin .side.rail .report-subnav{display:none!important}
+.admin .side.rail .tab{justify-content:center;text-align:center;padding:11px 0}
+.admin .side.rail .tab .ico{font-size:20px}
+.admin .side.rail .subtab{display:none}
+.admin .rail-toggle{width:100%;background:transparent;border:0;color:#a9a9b3;padding:7px 4px;border-radius:8px;margin-bottom:10px;font-size:13px;text-align:center}
+.admin .rail-toggle:hover{background:#2a2a31;color:#fff}
+.admin .side .ico{display:inline-block;width:22px;text-align:center;margin-right:2px}
+.admin .side.rail .ico{margin-right:0;width:auto}
+#fabSave{background:#e8531c!important;box-shadow:0 6px 18px #e8531c66!important}
+</style>
 </head>
 <body>
 <div id="app"></div>
@@ -1374,6 +1402,20 @@ function uiDialog({title='',message='',input=null,okText='Confirmar',cancelText=
 function uiConfirm(message,opts={}){return uiDialog({message,okText:'Confirmar',...opts})}
 function uiAlert(message,title='Atenção'){return uiDialog({title,message,okText:'OK',alertOnly:true})}
 function uiPrompt(message,def=''){return uiDialog({message,input:def,okText:'OK'})}
+function wrapNavLabels(){
+ document.querySelectorAll('.side button.tab, .side button.subtab').forEach(b=>{
+  if(b.querySelector('.lbl'))return;
+  const tn=[...b.childNodes].find(n=>n.nodeType===3&&n.textContent.trim());
+  if(!tn)return;
+  const txt=tn.textContent.trim();
+  const sp=txt.indexOf(' ');
+  const first=sp>0?txt.slice(0,sp):'';
+  const hasIcon=/^\p{Extended_Pictographic}/u.test(first);
+  const ico=document.createElement('span');ico.className='ico';ico.textContent=hasIcon?first:'•';
+  const lbl=document.createElement('span');lbl.className='lbl';lbl.textContent=hasIcon?txt.slice(sp+1):txt;
+  tn.replaceWith(ico,' ',lbl);
+ });
+}
 function syncFloatingSave(){
  document.getElementById('fabSave')?.remove();
  const panel=document.querySelector('.overlay.show:not(.ui-dialog) .panel');
@@ -1385,7 +1427,7 @@ function syncFloatingSave(){
  fab.id='fabSave';
  fab.type='button';
  fab.textContent='💾 '+target.textContent.trim();
- fab.setAttribute('style','position:fixed;right:18px;bottom:18px;z-index:2000;padding:13px 20px;border-radius:30px;border:0;background:#2f6fed;color:#fff;font-weight:800;box-shadow:0 6px 18px #0006;cursor:pointer;font-size:14px');
+ fab.setAttribute('style','position:fixed;right:18px;bottom:18px;z-index:2000;padding:13px 20px;border-radius:30px;border:0;background:#e8531c;color:#fff;font-weight:800;box-shadow:0 6px 18px #e8531c66;cursor:pointer;font-size:14px');
  fab.onclick=()=>document.getElementById(target.id)?.click();
  document.body.appendChild(fab);
 }
@@ -2105,7 +2147,7 @@ function renderAdmin(){
  if(!adminAuth)return `<div class="login-wrap" style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px"><div class="cardbox" style="max-width:360px;width:100%;text-align:center"><h2>🔥 Área administrativa</h2><p class="meta" style="margin:10px 0 15px">Pedidos, PDV, estoque e configurações.</p><input id="adminEmail" type="email" placeholder="E-mail" autocomplete="username" style="width:100%;padding:11px;margin-bottom:8px;background:var(--bg);color:var(--cream);border:1px solid var(--line);border-radius:7px"><input id="adminPass" type="password" autocomplete="current-password" placeholder="Senha" style="width:100%;padding:11px;background:var(--bg);color:var(--cream);border:1px solid var(--line);border-radius:7px">${formErr?`<div class="err">${esc(formErr)}</div>`:''}<button class="primary" id="doLogin">Entrar</button><a class="btn" href="#cliente" style="display:block;margin-top:8px;text-decoration:none">Voltar ao cliente</a></div></div>`;
  return `<div class="admin mobile-layout auto-responsive"><div class="top"><div class="top-left"><button class="menu-hamburger" id="menuToggle" aria-label="Abrir ou fechar menu" title="Menu"><span class="mh-label">MENU</span><span class="mh-icon">☰</span></button><div class="brand" id="brandHome" title="Voltar para o PDV" style="cursor:pointer">🔥 Novo Cheff <span>BBQ · Administração</span></div></div><div class="actions"><span class="sync-status" id="syncStatusIndicator" title="Status da sincronização com o Supabase">🟢 Sincronizado</span><a class="btn" href="#cliente">Cliente</a><button class="btn" id="logout">Sair</button></div></div>
  <div class="mobile-admin-nav ${mobileAdminNavOpen?'show':''}" id="mobileAdminNav">${adminNav()}</div>
- <div class="adminlayout admin-shell ${window.adminOpsOpen===true?'':'admin-side-collapsed'}"><aside class="side">${adminNav()}</aside><main class="main">${renderAdminTab()}</main></div>${overlay?renderOverlay():''}</div>`;
+ <div class="adminlayout admin-shell ${window.adminOpsOpen===true?'':'admin-side-collapsed'}"><aside class="side ${window.adminMenuRail?'rail':''}"><button type="button" class="rail-toggle" id="railToggle" title="${window.adminMenuRail?'Expandir menu':'Reduzir menu'}">${window.adminMenuRail?'»':'« Reduzir menu'}</button>${adminNav()}</aside><main class="main">${renderAdminTab()}</main></div>${overlay?renderOverlay():''}</div>`;
 }
 function renderCaixaNav(){
  const caixaOpenNav=!!(window.navOpen&&window.navOpen.caixa);
@@ -4081,6 +4123,8 @@ async function closeCurrentOverlay(){
 }
 function attach(){
  document.getElementById('menuToggle')?.addEventListener('click',()=>{const nowOpen=window.adminOpsOpen!==true;window.adminOpsOpen=nowOpen;mobileAdminNavOpen=nowOpen;render()});
+document.getElementById('railToggle')?.addEventListener('click',()=>{window.adminMenuRail=!window.adminMenuRail;render()});
+wrapNavLabels();
 document.getElementById('brandHome')?.addEventListener('click',()=>{tab='pedidos';window.adminOpsOpen=false;mobileAdminNavOpen=false;render()});
  document.getElementById('togglePDVCreate')?.addEventListener('click',()=>{window.pdvHideCreate=!window.pdvHideCreate;render()});
  document.getElementById('ordersFilterStatus')?.addEventListener('change',e=>{window.pdvOrderFilter=window.pdvOrderFilter||{status:'ativos',search:''};window.pdvOrderFilter.status=e.target.value;window.ordersPage=1;render()});
