@@ -346,9 +346,10 @@ td.neg{color:var(--red);font-weight:700}
 .admin .exp-add select{flex:1;min-width:160px;border:1px solid #d6cfc4;border-radius:8px;padding:6px}
 .admin .exp-foot{display:flex;justify-content:space-between;align-items:center;margin-top:12px;gap:10px;flex-wrap:wrap}
 @media(max-width:1100px){.admin .exp-grid{grid-template-columns:1fr}}
-.admin .mat-sec-foot{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin-top:10px}
-.admin .mat-pencil{width:34px;height:34px;border-radius:50%;border:1px solid #d6cfc4;background:#fff}
-.admin .mat-new-btn{width:auto!important;padding:7px 14px;border-radius:10px}
+.admin .mat-sec-actions{float:right;display:inline-flex;gap:6px;align-items:center;margin-top:-4px}
+.admin .stock-cat summary{cursor:pointer}
+.admin .mat-pencil{width:30px;height:30px;border-radius:50%;border:1px solid #d6cfc4;background:#fff;padding:0}
+.admin .mat-new-btn{width:auto!important;padding:5px 12px;border-radius:9px;font-size:13px}
 .admin .mat-sec-edit{display:flex;gap:6px;align-items:center;margin-top:10px}
 .admin .mat-newform{border:1px dashed #e8531c80;border-radius:12px;padding:12px;margin-top:10px;background:#fff}
 .admin .mat-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
@@ -3838,7 +3839,7 @@ function renderCadastroMaterias(){
   }else{
    const groups=[...(db.materiaSections||[]),{id:'',name:'Sem seção'}].map(sec=>({sec,items:db.ingredients.filter(m=>(m.section||'')===sec.id)})).filter(g=>g.items.length);
    groups.forEach(g=>{
-    html+=`<details class="stock-cat" open style="margin-bottom:10px"><summary>${esc(g.sec.name)} <span class="meta">(${g.items.length})</span></summary><div style="padding-top:8px">`;
+    html+=`<details class="stock-cat" open style="margin-bottom:10px"><summary>${esc(g.sec.name)} <span class="meta">(${g.items.length})</span><span class="mat-sec-actions" onclick="event.preventDefault()">${g.sec.id?`<button type="button" class="icon-btn mat-pencil" data-matsec-edit="${g.sec.id}" title="Editar nome da seção">✏️</button>`:''}<button type="button" class="primary mat-new-btn" data-mn-open="${g.sec.id}">+ Novo</button></span></summary><div style="padding-top:8px">`;
     g.items.forEach(m=>{
     const available=getIngredientAvailable(m.id);
     const usedBy=db.products.filter(p=>(p.recipe||[]).some(r=>r.ingredientId===m.id));
@@ -3879,7 +3880,6 @@ function renderCadastroMaterias(){
     if(matEditing){
      html+=`<div class="mat-sec-edit"><input id="matSecNameInput" value="${esc(g.sec.name)}" style="flex:1;border:1px solid #d6cfc4;border-radius:8px;padding:7px 9px"><button type="button" class="primary" data-matsec-save="${g.sec.id}">Salvar nome</button><button type="button" class="ghost" data-matsec-cancel>Cancelar</button></div>`;
     }
-    html+=`<div class="mat-sec-foot">${g.sec.id?`<button type="button" class="icon-btn mat-pencil" data-matsec-edit="${g.sec.id}" title="Editar nome da seção">✏️</button>`:''}<button type="button" class="primary mat-new-btn" data-mn-open="${g.sec.id}">+ Novo</button></div>`;
     html+=`</details>`;
    });
   }
