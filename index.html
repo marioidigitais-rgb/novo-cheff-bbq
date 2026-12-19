@@ -329,6 +329,23 @@ td.neg{color:var(--red);font-weight:700}
 .admin .orderCard .card-badge{color:#e8531c}
 .admin .actions-btn{background:#1f1f24!important;color:#fff!important;border:0!important;border-radius:10px!important}
 .admin .actions-btn:hover{filter:brightness(1.2)}
+.admin .exp-row td{background:#faf8f5;padding:0}
+.admin .exp-box{padding:14px 16px;border-top:1px dashed #e0d8cc;border-bottom:1px solid #ebe5dc}
+.admin .exp-head{margin-bottom:10px;display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+.admin .exp-grid{display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:14px}
+.admin .exp-col{background:#fff;border:1px solid #ebe5dc;border-radius:14px;padding:12px}
+.admin .exp-col h4{margin:0 0 8px;font-size:14px}
+.admin .exp-col label{display:block;font-size:12px;color:#5f5f69;margin-bottom:7px}
+.admin .exp-col label input:not([type=checkbox]),.admin .exp-col label select,.admin .exp-col label textarea{display:block;width:100%;margin-top:3px;border:1px solid #d6cfc4;border-radius:8px;padding:7px 9px;background:#fff;color:#1f1f24}
+.admin .exp-table td input:not([type=checkbox]),.admin .exp-table td select,.admin .exp-table td textarea{width:100%;border:1px solid #d6cfc4;border-radius:8px;padding:6px 8px;background:#fff;color:#1f1f24}
+.admin .exp-table td input[type=checkbox]{width:auto}
+.admin .exp-table{width:100%;border-collapse:collapse;font-size:13px}
+.admin .exp-table th{text-align:left;color:#7a7a84;font-size:11px;text-transform:uppercase;padding:4px 6px;border-bottom:1px solid #ebe5dc}
+.admin .exp-table td{padding:6px;border-bottom:1px solid #f1ece4;vertical-align:middle}
+.admin .exp-add{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+.admin .exp-add select{flex:1;min-width:160px;border:1px solid #d6cfc4;border-radius:8px;padding:6px}
+.admin .exp-foot{display:flex;justify-content:space-between;align-items:center;margin-top:12px;gap:10px;flex-wrap:wrap}
+@media(max-width:1100px){.admin .exp-grid{grid-template-columns:1fr}}
 #fabSave{background:#e8531c!important;box-shadow:0 6px 18px #e8531c66!important}
 </style>
 </head>
@@ -3308,10 +3325,92 @@ function renderStockGeral(){
  </div>
  <div class="cardbox"><h3>Adicionais</h3>${db.addons.map(a=>`<div class="itemrow"><div class="row"><b>${esc(a.name)}</b>${unlocked?`<input autocomplete="off" data-editstock="addon|${a.id}" type="number" min="0" value="${a.stock}" style="width:90px;text-align:right;background:var(--bg);color:var(--cream);border:1px solid var(--line);border-radius:6px;padding:6px">`:`<span class="${a.stock?'price':'sold'}">${a.stock}</span>`}</div></div>`).join('')||'<span class="meta">Nenhum adicional cadastrado.</span>'}</div>`;
 }
+function cloneProdDraft(p){
+ return JSON.parse(JSON.stringify({info:{name:p.name,cat:p.cat,price:p.price,type:p.type==='pi'?'pi':'pa',active:!!p.active,showStock:!!p.showStock,desc:p.desc||'',lowStock:p.lowStockThreshold||0,stock:productHasRecipe(p)?0:(Number(p.stock)||0)},recipe:(p.recipe||[]).map(r=>({...r})),addons:(p.addons||[]).map(a=>({...a}))}));
+}
+function collectExpDraft(){
+ const d=window.expDraft;if(!d)return;
+ const g=id=>document.getElementById(id);
+ if(g('expName')){
+  d.info.name=g('expName').value;d.info.cat=g('expCat').value;d.info.price=moneyMaskParse(g('expPrice').value);
+  d.info.type=g('expType').value;d.info.active=g('expActive').checked;d.info.showStock=g('expShowStock').checked;
+  d.info.desc=g('expDesc').value;d.info.lowStock=Math.max(0,Number(g('expLow').value)||0);
+  if(g('expStock'))d.info.stock=Math.max(0,Number(g('expStock').value)||0);
+ }
+ d.recipe.forEach((r,i)=>{const q=document.querySelector('[data-fx-qty="'+i+'"]');if(q)r.qty=Math.max(0,Number(q.value)||0)});
+ if(document.querySelector('[data-ex-addon]')){
+  d.addons=[...document.querySelectorAll('[data-ex-addon]:checked')].map(x=>{const aid=x.dataset.exAddon;const a=db.addons.find(y=>y.id===aid);const mi=document.querySelector('[data-ex-max="'+aid+'"]');return {id:aid,max:Math.max(1,Math.min(a?a.max:1,Number(mi?.value)||1))}});
+ }
+}
+function expDirty(){
+ if(!window.expandedProd||!window.expDraft)return false;
+ const p=db.products.find(x=>x.id===window.expandedProd);if(!p)return false;
+ collectExpDraft();
+ return JSON.stringify(window.expDraft)!==JSON.stringify(cloneProdDraft(p));
+}
+function renderProdExpandRow(p){
+ if(!window.expDraft){window.expDraft=cloneProdDraft(p)}
+ const d=window.expDraft;
+ const isPI=d.info.type==='pi';
+ const hasR=d.recipe.length>0;
+ const fc=fichaCostBreakdown({...p,recipe:d.recipe,price:d.info.price,type:d.info.type});
+ const itemName=r=>{if(r.kind==='pi'){const sub=db.products.find(x=>x.id===r.productId);return sub?sub.name:'PI removido'}const ing=db.ingredients.find(x=>x.id===r.ingredientId);return ing?ing.name:'Item removido'};
+ const itemTipo=r=>r.kind==='pi'?'PI':(isInsumoIngredient(db.ingredients.find(x=>x.id===r.ingredientId))?'Insumo':'Matéria-prima');
+ const itemUnit=r=>r.kind==='pi'?'un':(db.ingredients.find(x=>x.id===r.ingredientId)?.unit||'');
+ const itemCost=r=>{const q=Number(r.qty)||0;if(r.kind==='pi'){const sub=db.products.find(x=>x.id===r.productId);return sub?productUnitCost(sub)*q:0}const ing=db.ingredients.find(x=>x.id===r.ingredientId);return (Number(ing?.cost)||0)*q};
+ const fxRows=d.recipe.map((r,i)=>`<tr><td>${esc(itemName(r))}</td><td>${itemTipo(r)}</td><td><input type="number" min="0" step="any" data-fx-qty="${i}" value="${Number(r.qty)||0}" style="width:70px"> ${esc(itemUnit(r))}</td><td style="text-align:right">${money(itemCost(r))}</td><td style="text-align:center"><button type="button" class="icon-btn" data-fx-del="${i}" title="Remover">🗑️</button></td></tr>`).join('');
+ const ingOpts=db.ingredients.filter(x=>x.active!==false).map(x=>`<option value="ing|${x.id}">${esc(x.name)}${isInsumoIngredient(x)?' (insumo)':''}</option>`).join('');
+ const piOpts=db.products.filter(x=>x.type==='pi'&&x.id!==p.id).map(x=>`<option value="pi|${x.id}">${esc(x.name)} (PI)</option>`).join('');
+ const cats=db.categories.map(c=>`<option value="${c.id}" ${c.id===d.info.cat?'selected':''}>${esc(c.name)}</option>`).join('');
+ const addonRows=db.addons.map(a=>{const ex=d.addons.find(o=>o.id===a.id);return `<tr><td><input type="checkbox" data-ex-addon="${a.id}" ${ex?'checked':''}></td><td>${esc(a.name)}</td><td style="text-align:right">${money(a.price)}</td><td><input type="number" min="1" max="${a.max}" data-ex-max="${a.id}" value="${ex?ex.max:a.max}" style="width:60px"></td></tr>`}).join('');
+ const flash=window.expFlash?`<span class="meta" style="color:var(--ok)">${esc(window.expFlash)}</span>`:'';
+ window.expFlash='';
+ return `<tr class="exp-row"><td colspan="6"><div class="exp-box">
+  <div class="exp-head"><b>${esc(d.info.name||p.name)}</b> <span class="meta">custo total ${money(fc.total)} · preço ${money(d.info.price)} · lucro ${money(fc.price-fc.total)} (${fc.price>0?((fc.price-fc.total)/fc.price*100).toFixed(1):'0.0'}%)</span></div>
+  <div class="exp-grid">
+   <div class="exp-col"><h4>📋 Ficha técnica</h4>
+    <table class="exp-table"><thead><tr><th>Item</th><th>Tipo</th><th>Qtd</th><th style="text-align:right">Custo</th><th></th></tr></thead><tbody>${fxRows||'<tr><td colspan="5" class="meta">Sem itens na ficha técnica.</td></tr>'}</tbody></table>
+    <div class="exp-add"><select id="fxAddSel"><option value="">Adicionar item...</option><optgroup label="Matérias-primas e insumos">${ingOpts}</optgroup>${piOpts?`<optgroup label="Produtos intermediários">${piOpts}</optgroup>`:''}</select><input type="number" id="fxAddQty" min="0" step="any" value="1" style="width:70px"><button type="button" class="btn" data-fx-add>+ Adicionar</button></div>
+    <div class="meta" style="margin-top:6px">Serviços (despesas fixas): ${money(fc.servicos)} por item</div>
+   </div>
+   <div class="exp-col"><h4>ℹ️ Informações do produto</h4>
+    <table class="exp-table"><thead><tr><th>Campo</th><th>Valor</th></tr></thead><tbody>
+     <tr><td>Nome</td><td><input id="expName" value="${esc(d.info.name)}"></td></tr>
+     <tr><td>Categoria</td><td><select id="expCat">${cats}</select></td></tr>
+     <tr><td>Preço de venda</td><td><input id="expPrice" inputmode="decimal" value="${moneyMaskFormat(d.info.price)}"></td></tr>
+     <tr><td>Tipo</td><td><select id="expType"><option value="pa" ${!isPI?'selected':''}>Produto final (PA)</option><option value="pi" ${isPI?'selected':''}>Produto intermediário (PI)</option></select></td></tr>
+     ${hasR?'':`<tr><td>Estoque</td><td><input type="number" min="0" id="expStock" value="${d.info.stock}"></td></tr>`}
+     <tr><td>Alerta de estoque baixo</td><td><input type="number" min="0" id="expLow" value="${d.info.lowStock||0}"></td></tr>
+     <tr><td>Descrição</td><td><textarea id="expDesc" rows="2">${esc(d.info.desc)}</textarea></td></tr>
+     <tr><td>Produto ativo</td><td><input type="checkbox" id="expActive" ${d.info.active?'checked':''}></td></tr>
+     <tr><td>Mostrar estoque ao cliente</td><td><input type="checkbox" id="expShowStock" ${d.info.showStock?'checked':''}></td></tr>
+    </tbody></table>
+   </div>
+   <div class="exp-col"><h4>➕ Adicionais</h4>
+    ${isPI?'<p class="meta">Produtos intermediários não recebem adicionais.</p>':`<table class="exp-table"><thead><tr><th></th><th>Adicional</th><th style="text-align:right">Preço</th><th>Máx.</th></tr></thead><tbody>${addonRows||'<tr><td colspan="4" class="meta">Nenhum adicional cadastrado.</td></tr>'}</tbody></table>`}
+   </div>
+  </div>
+  <div class="exp-foot"><span>${flash}</span><span><button type="button" class="ghost" data-ex-close>Fechar</button> <button type="button" class="primary" data-ex-save>💾 Salvar alterações</button></span></div>
+ </div></td></tr>`;
+}
+function saveExpDraft(){
+ collectExpDraft();
+ const d=window.expDraft;const p=db.products.find(x=>x.id===window.expandedProd);if(!p||!d)return;
+ if(!d.info.name.trim()||!(d.info.price>0)||!d.info.cat){uiAlert('Informe nome, categoria e preço válidos.');return}
+ p.name=d.info.name.trim();p.cat=d.info.cat;p.price=d.info.price;p.type=d.info.type==='pi'?'pi':'pa';
+ p.active=d.info.active;p.showStock=d.info.showStock;p.desc=(d.info.desc||'').trim();p.lowStockThreshold=d.info.lowStock>0?d.info.lowStock:null;
+ p.recipe=d.recipe.map(r=>({...r}));
+ if(!productHasRecipe(p))p.stock=d.info.stock;
+ p.addons=p.type==='pi'?[]:d.addons.map(a=>({...a}));
+ save();
+ window.expDraft=cloneProdDraft(p);
+ window.expFlash='✓ Alterações salvas';
+ render();
+}
 function renderStockProdRow(p,unlocked,priceUnlocked){
  const st=getProductStock(p),hasR=productHasRecipe(p),alertLevel=stockAlertLevel(st,p.lowStockThreshold);
  return `<tr>
- <td><button type="button" class="stock-prod-name" data-editprod="${p.id}">${esc(p.name)}</button>${hasR?` <span class="tag">📋 ficha técnica</span> <button type="button" class="icon-btn" data-viewcomposition="${p.id}" onclick="event.stopPropagation()" title="Ver composição completa">📋</button>`:''}${p.type==='pi'?' <span class="tag">PI</span>':''}</td>
+ <td><button type="button" class="stock-prod-name" data-expandprod="${p.id}" title="Expandir ficha, informações e adicionais">${esc(p.name)} ${window.expandedProd===p.id?'▴':'▾'}</button> <button type="button" class="icon-btn" data-editprod="${p.id}" title="Abrir janela de edição" onclick="event.stopPropagation()">✏️</button>${hasR?` <span class="tag">📋 ficha técnica</span> <button type="button" class="icon-btn" data-viewcomposition="${p.id}" onclick="event.stopPropagation()" title="Ver composição completa">📋</button>`:''}${p.type==='pi'?' <span class="tag">PI</span>':''}</td>
  <td>${priceUnlocked?`<input autocomplete="off" data-editprice="${p.id}" type="text" inputmode="decimal" value="${moneyMaskFormat(p.price)}" style="width:80px;text-align:right;background:var(--bg);color:var(--cream);border:1px solid var(--line);border-radius:6px;padding:5px 6px">`:`<span class="price">${money(p.price)}</span>`}</td>
  <td>${unlocked&&!hasR?`<input autocomplete="off" data-editstock="product|${p.id}" type="number" min="0" value="${st}" style="width:70px;text-align:right;background:var(--bg);color:var(--cream);border:1px solid var(--line);border-radius:6px;padding:5px 6px">`:`<span class="${st?'':'sold'}" title="${alertLevel==='low'?'Estoque baixo':''}">${alertLevel==='low'?'⚠️ ':''}${st}</span>`}</td>
  <td style="text-align:center"><button type="button" class="toggle-btn ${p.active?'active':''}" data-togglestockprod="${p.id}" onclick="event.stopPropagation()" title="Ativar ou desativar este produto"></button></td>
@@ -3321,7 +3420,7 @@ function renderStockProdRow(p,unlocked,priceUnlocked){
 }
 function renderStockProdTable(catProds,unlocked,priceUnlocked){
  if(!catProds.length)return '<p class="meta" style="padding:0 13px 13px">Nenhum produto nesta categoria.</p>';
- return `<div class="stock-table-wrap"><table class="stock-table"><thead><tr><th>Descrição</th><th>Preço</th><th>Estoque</th><th style="text-align:center">Ativo</th><th style="text-align:center">Duplicar</th><th style="text-align:center">Excluir</th></tr></thead><tbody>${catProds.map(p=>renderStockProdRow(p,unlocked,priceUnlocked)).join('')}</tbody></table></div>`;
+ return `<div class="stock-table-wrap"><table class="stock-table"><thead><tr><th>Descrição</th><th>Preço</th><th>Estoque</th><th style="text-align:center">Ativo</th><th style="text-align:center">Duplicar</th><th style="text-align:center">Excluir</th></tr></thead><tbody>${catProds.map(p=>renderStockProdRow(p,unlocked,priceUnlocked)+(window.expandedProd===p.id?renderProdExpandRow(p):'')).join('')}</tbody></table></div>`;
 }
 function renderStockProductsByCategory(unlocked,priceUnlocked){
  if(!db.categories.length&&!db.products.length)return '<span class="meta">Nenhuma categoria cadastrada.</span>';
@@ -4155,6 +4254,29 @@ function attach(){
  document.getElementById('menuToggle')?.addEventListener('click',()=>{const nowOpen=window.adminOpsOpen!==true;window.adminOpsOpen=nowOpen;mobileAdminNavOpen=nowOpen;render()});
 document.getElementById('railToggle')?.addEventListener('click',()=>{window.adminMenuRail=!window.adminMenuRail;render()});
 wrapNavLabels();
+document.querySelectorAll('[data-expandprod]').forEach(e=>e.onclick=async()=>{
+ const pid=e.dataset.expandprod;
+ if(window.expandedProd===pid){if(expDirty()&&!await uiConfirm('Fechar sem salvar as alterações?'))return;window.expandedProd=null;window.expDraft=null;render();return}
+ if(window.expandedProd&&expDirty()&&!await uiConfirm('Descartar as alterações não salvas deste produto?'))return;
+ const p=db.products.find(x=>x.id===pid);if(!p)return;
+ window.expandedProd=pid;window.expDraft=cloneProdDraft(p);window.expFlash='';render();
+});
+document.querySelectorAll('[data-fx-add]').forEach(e=>e.onclick=()=>{
+ collectExpDraft();
+ const v=document.getElementById('fxAddSel')?.value||'';const q=Math.max(0,Number(document.getElementById('fxAddQty')?.value)||0);
+ if(!v||!q){uiAlert('Escolha o item e a quantidade.');return}
+ const [k,id]=v.split('|');
+ window.expDraft.recipe.push(k==='pi'?{kind:'pi',productId:id,qty:q}:{kind:'materia',ingredientId:id,qty:q});
+ render();
+});
+document.querySelectorAll('[data-fx-del]').forEach(e=>e.onclick=async()=>{
+ collectExpDraft();
+ if(!await uiConfirm('Remover este item da ficha técnica?'))return;
+ window.expDraft.recipe.splice(Number(e.dataset.fxDel),1);render();
+});
+document.querySelectorAll('[data-ex-save]').forEach(e=>e.onclick=()=>saveExpDraft());
+document.querySelectorAll('[data-ex-close]').forEach(e=>e.onclick=async()=>{if(expDirty()&&!await uiConfirm('Fechar sem salvar as alterações?'))return;window.expandedProd=null;window.expDraft=null;render()});
+document.getElementById('expPrice')?.addEventListener('input',moneyMaskOnInput);
 document.getElementById('brandHome')?.addEventListener('click',()=>{tab='pedidos';window.adminOpsOpen=false;mobileAdminNavOpen=false;render()});
  document.getElementById('togglePDVCreate')?.addEventListener('click',()=>{window.pdvHideCreate=!window.pdvHideCreate;render()});
  document.getElementById('ordersFilterStatus')?.addEventListener('change',e=>{window.pdvOrderFilter=window.pdvOrderFilter||{status:'ativos',search:''};window.pdvOrderFilter.status=e.target.value;window.ordersPage=1;render()});
