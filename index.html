@@ -346,6 +346,16 @@ td.neg{color:var(--red);font-weight:700}
 .admin .exp-add select{flex:1;min-width:160px;border:1px solid #d6cfc4;border-radius:8px;padding:6px}
 .admin .exp-foot{display:flex;justify-content:space-between;align-items:center;margin-top:12px;gap:10px;flex-wrap:wrap}
 @media(max-width:1100px){.admin .exp-grid{grid-template-columns:1fr}}
+.admin .mat-sec-foot{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin-top:10px}
+.admin .mat-pencil{width:34px;height:34px;border-radius:50%;border:1px solid #d6cfc4;background:#fff}
+.admin .mat-new-btn{width:auto!important;padding:7px 14px;border-radius:10px}
+.admin .mat-sec-edit{display:flex;gap:6px;align-items:center;margin-top:10px}
+.admin .mat-newform{border:1px dashed #e8531c80;border-radius:12px;padding:12px;margin-top:10px;background:#fff}
+.admin .mat-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+.admin .mat-grid label{font-size:12px;color:#5f5f69;display:flex;flex-direction:column;gap:4px}
+.admin .mat-grid input,.admin .mat-grid select{border:1px solid #d6cfc4;border-radius:8px;padding:7px 9px;background:#fff;color:#1f1f24;width:100%}
+.admin .mat-foot{display:flex;justify-content:flex-end;gap:8px;margin-top:10px}
+@media(max-width:1000px){.admin .mat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #fabSave{background:#e8531c!important;box-shadow:0 6px 18px #e8531c66!important}
 </style>
 </head>
@@ -3853,7 +3863,24 @@ function renderCadastroMaterias(){
      </div>
     </div>`;
     });
-    html+=`</div></details>`;
+    const matEditing=window.matSecEdit===g.sec.id&&g.sec.id!=='';
+    const newHere=window.matNewIn!=null&&window.matNewIn===g.sec.id;
+    html+=`</div>`;
+    if(newHere){
+     html+=`<div class="mat-newform"><div class="mat-grid">
+      <label>Nome<input id="mnName" autocomplete="off" placeholder="Ex.: Blend 120g"></label>
+      <label>Unidade<select id="mnUnit">${materiaUnitOptionsHtml('')}</select></label>
+      <label>Estoque atual<input id="mnStock" type="number" min="0" step="any" placeholder="0"></label>
+      <label>Custo por unidade<input id="mnCost" inputmode="decimal" placeholder="Ex.: 0,054"></label>
+      <label>Avisar abaixo de<input id="mnLow" type="number" min="0" step="any" placeholder="opcional"></label>
+     </div>
+     <div class="mat-foot"><button type="button" class="ghost" data-mn-cancel>Cancelar</button><button type="button" class="primary" data-mn-save="${g.sec.id}">Salvar matéria-prima</button></div></div>`;
+    }
+    if(matEditing){
+     html+=`<div class="mat-sec-edit"><input id="matSecNameInput" value="${esc(g.sec.name)}" style="flex:1;border:1px solid #d6cfc4;border-radius:8px;padding:7px 9px"><button type="button" class="primary" data-matsec-save="${g.sec.id}">Salvar nome</button><button type="button" class="ghost" data-matsec-cancel>Cancelar</button></div>`;
+    }
+    html+=`<div class="mat-sec-foot">${g.sec.id?`<button type="button" class="icon-btn mat-pencil" data-matsec-edit="${g.sec.id}" title="Editar nome da seção">✏️</button>`:''}<button type="button" class="primary mat-new-btn" data-mn-open="${g.sec.id}">+ Novo</button></div>`;
+    html+=`</details>`;
    });
   }
   
@@ -4974,7 +5001,29 @@ document.getElementById('deleteAddonDialog')?.addEventListener('click',async ()=
   overlay=null;save();render();
  });
  document.getElementById('deleteSupplierDialog')?.addEventListener('click',async ()=>{if(!window.editingSupplier)return;if(!await uiConfirm('Excluir este fornecedor?'))return;db.suppliers=db.suppliers.filter(x=>x.id!==window.editingSupplier);window.editingSupplier=null;window.supplierDraft={};overlay=null;save();render()});
- document.getElementById('newMateriaBtn')?.addEventListener('click',()=>{window.editingMateria=null;window.materiaDraft={};formErr='';overlay='materiaDialog';render()});
+ document.querySelectorAll('[data-matsec-edit]').forEach(e=>e.onclick=()=>{window.matSecEdit=e.dataset.matsecEdit;window.matNewIn=null;render()});
+document.querySelectorAll('[data-matsec-cancel]').forEach(e=>e.onclick=()=>{window.matSecEdit=null;render()});
+document.querySelectorAll('[data-matsec-save]').forEach(e=>e.onclick=()=>{
+ const sec=(db.materiaSections||[]).find(x=>x.id===e.dataset.matsecSave);
+ const name=(document.getElementById('matSecNameInput')?.value||'').trim();
+ if(!sec)return;
+ if(!name){uiAlert('Informe o nome da seção.');return}
+ if((db.materiaSections||[]).some(x=>x.id!==sec.id&&x.name.toLowerCase()===name.toLowerCase())){uiAlert('Já existe uma seção com este nome.');return}
+ sec.name=name;window.matSecEdit=null;save();render();
+});
+document.querySelectorAll('[data-mn-open]').forEach(e=>e.onclick=()=>{window.matNewIn=e.dataset.mnOpen;window.matSecEdit=null;render()});
+document.querySelectorAll('[data-mn-cancel]').forEach(e=>e.onclick=()=>{window.matNewIn=null;render()});
+document.querySelectorAll('[data-mn-save]').forEach(e=>e.onclick=()=>{
+ const name=(document.getElementById('mnName')?.value||'').trim();
+ const unit=(document.getElementById('mnUnit')?.value||'').trim();
+ const stock=Math.max(0,Number(document.getElementById('mnStock')?.value||0)||0);
+ const cost=Math.max(0,parseFloat(String(document.getElementById('mnCost')?.value||'0').replace(',','.'))||0);
+ const low=Math.max(0,Number(document.getElementById('mnLow')?.value||0))||null;
+ if(!name||!unit){uiAlert('Informe nome e unidade de medida.');return}
+ db.ingredients.push({id:uuidLike(),name,unit,section:e.dataset.mnSave,purchaseUnitLabel:'',purchaseUnitQty:0,expiryDate:'',stock,cost,active:true,lowStockThreshold:low});
+ window.matNewIn=null;save();render();
+});
+document.getElementById('newMateriaBtn')?.addEventListener('click',()=>{window.editingMateria=null;window.materiaDraft={};formErr='';overlay='materiaDialog';render()});
  document.getElementById('dialogMatSection')?.addEventListener('change',e=>handleMateriaSectionSelect(e.target));
  document.querySelectorAll('[data-clickmateria]').forEach(e=>e.onclick=()=>{let mid=e.dataset.clickmateria;let m=db.ingredients.find(x=>x.id===mid);if(!m)return;window.editingMateria=mid;window.materiaDraft={name:m.name,unit:m.unit,stock:m.stock,cost:m.cost,section:m.section||'',purchaseUnitLabel:m.purchaseUnitLabel||'',purchaseUnitQty:m.purchaseUnitQty||'',expiryDate:m.expiryDate||''};formErr='';overlay='materiaDialog';render()});
  document.getElementById('saveMateriaDialog')?.addEventListener('click',()=>{let n=document.getElementById('dialogMatName').value.trim(),unit=document.getElementById('dialogMatUnit').value.trim(),section=document.getElementById('dialogMatSection')?.value||'',purchaseUnitLabel=document.getElementById('dialogMatPurchaseLabel')?.value.trim()||'',purchaseUnitQty=Math.max(0,Number(document.getElementById('dialogMatPurchaseQty')?.value||0))||0,expiryDate=document.getElementById('dialogMatExpiry')?.value||'',stockRaw=document.getElementById('dialogMatStock').value,costRaw=document.getElementById('dialogMatCost').value,stock=Math.max(0,Number(stockRaw||0)),cost=Math.max(0,parseFloat(String(costRaw||'0').replace(',','.'))||0),lowStock=Math.max(0,Number(document.getElementById('dialogMatLowStock')?.value||0))||null;window.materiaDraft={name:n,unit,section,purchaseUnitLabel,purchaseUnitQty,expiryDate,stock:stockRaw,cost:costRaw,lowStockThreshold:lowStock};if(!n||!unit){formErr='Informe nome e unidade de medida.';render();return}if(window.editingMateria){let m=db.ingredients.find(x=>x.id===window.editingMateria);if(!m)return;m.name=n;m.unit=unit;m.section=section;m.purchaseUnitLabel=purchaseUnitLabel;m.purchaseUnitQty=purchaseUnitQty;m.expiryDate=expiryDate;m.stock=stock;m.cost=cost;m.lowStockThreshold=lowStock;window.editingMateria=null}else{db.ingredients.push({id:uuidLike(),name:n,unit,section,purchaseUnitLabel,purchaseUnitQty,expiryDate,stock,cost,active:true,lowStockThreshold:lowStock})}window.materiaDraft={};formErr='';overlay=null;save();render()});
