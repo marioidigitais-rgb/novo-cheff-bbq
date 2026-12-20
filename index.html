@@ -3832,7 +3832,7 @@ function renderCadastroMaterias(){
    html+=`<div style="background:#e285842a;border:1px solid #e28584;border-radius:8px;padding:12px;margin-bottom:14px;color:#e28584;font-weight:700">⚠️ Alerta: ${lowStockIngredients.length} matéria-prima(s) com estoque baixo${criticalCount>0?` (${criticalCount} sem estoque)`:''}!</div>`;
   }
   
-  html+=`<div class="cardbox"><button class="primary" id="newMateriaBtn" style="width:100%;margin-bottom:16px">➕ Cadastrar nova matéria-prima</button><h3>Matérias-primas cadastradas</h3><p class="meta" style="margin-bottom:10px">O estoque abaixo é debitado automaticamente a cada venda dos produtos que usam esta matéria-prima na receita.</p>`;
+  html+=`<div class="cardbox"><div style="display:flex;gap:8px;margin-bottom:12px"><button class="primary" id="newMateriaBtn" style="flex:1;margin-bottom:0">➕ Cadastrar nova matéria-prima</button><button class="ghost" id="newSecBtn" style="width:auto;margin-bottom:0;white-space:nowrap">📁 Nova seção</button></div>${window.matNewSec?`<div class="mat-newform"><div class="mat-grid" style="grid-template-columns:1fr auto auto"><label>Nome da nova seção<input id="newSecName" autocomplete="off" placeholder="Ex.: Churrasco, Embalagens, Hortifruti"></label><button type="button" class="primary" data-newsec-save style="align-self:end;width:auto">Criar seção</button><button type="button" class="ghost" data-newsec-cancel style="align-self:end;width:auto">Cancelar</button></div></div>`:''}<h3>Matérias-primas cadastradas</h3><p class="meta" style="margin-bottom:10px">O estoque abaixo é debitado automaticamente a cada venda dos produtos que usam esta matéria-prima na receita.</p>`;
   
   if(db.ingredients.length===0){
    html+=`<span class="meta">Nenhuma matéria-prima cadastrada. Clique em "Cadastrar nova matéria-prima" para começar.</span>`;
@@ -3857,7 +3857,7 @@ function renderCadastroMaterias(){
        <b class="addon-name">${esc(m.name)}</b>
        <span class="addon-price">${esc(m.unit)}</span>
       </div>
-      <span class="addon-status ${statusClass}">${statusText}</span>
+      <span style="display:flex;gap:6px;align-items:center"><button type="button" class="ghost" data-matdup="${m.id}" onclick="event.stopPropagation()" title="Criar uma cópia desta matéria-prima" style="width:auto;padding:4px 10px;font-size:12px">📋 Duplicar</button><span class="addon-status ${statusClass}">${statusText}</span></span>
      </div>
      <div class="addon-meta">
       📦 Estoque atual: <b style="color:${availColor}">${available}</b> ${esc(m.unit)} · 💰 ${moneyPrecise(m.cost||0)}/${esc(m.unit)}${usedBy.length?` · Usada em: ${usedBy.map(p=>esc(p.name)).join(', ')}`:''}${expText?` · <span style="${expLevel?'font-weight:700;color:'+(expLevel==='expired'?'var(--red)':'#b97800'):''}">${expText}</span>`:''}
@@ -5022,6 +5022,24 @@ document.querySelectorAll('[data-mn-save]').forEach(e=>e.onclick=()=>{
  if(!name||!unit){uiAlert('Informe nome e unidade de medida.');return}
  db.ingredients.push({id:uuidLike(),name,unit,section:e.dataset.mnSave,purchaseUnitLabel:'',purchaseUnitQty:0,expiryDate:'',stock,cost,active:true,lowStockThreshold:low});
  window.matNewIn=null;save();render();
+});
+document.getElementById('newSecBtn')?.addEventListener('click',()=>{window.matNewSec=!window.matNewSec;window.matNewIn=null;window.matSecEdit=null;render();setTimeout(()=>document.getElementById('newSecName')?.focus(),0)});
+document.querySelectorAll('[data-newsec-cancel]').forEach(e=>e.onclick=()=>{window.matNewSec=false;render()});
+document.querySelectorAll('[data-newsec-save]').forEach(e=>e.onclick=()=>{
+ const name=(document.getElementById('newSecName')?.value||'').trim();
+ if(!name){uiAlert('Informe o nome da nova seção.');return}
+ db.materiaSections=db.materiaSections||[];
+ if(db.materiaSections.some(x=>x.name.toLowerCase()===name.toLowerCase())){uiAlert('Já existe uma seção com este nome.');return}
+ db.materiaSections.push({id:uuidLike(),name});
+ window.matNewSec=false;save();render();
+});
+document.querySelectorAll('[data-matdup]').forEach(e=>e.onclick=(ev)=>{ev.stopPropagation();
+ const m=db.ingredients.find(x=>x.id===e.dataset.matdup);if(!m)return;
+ const copy={...m,id:uuidLike(),name:m.name+' (cópia)',stock:0,expiryDate:''};
+ db.ingredients.push(copy);save();
+ window.editingMateria=copy.id;
+ window.materiaDraft={name:copy.name,unit:copy.unit,stock:0,cost:copy.cost,section:copy.section||'',purchaseUnitLabel:copy.purchaseUnitLabel||'',purchaseUnitQty:copy.purchaseUnitQty||'',expiryDate:''};
+ formErr='';overlay='materiaDialog';render();
 });
 document.getElementById('newMateriaBtn')?.addEventListener('click',()=>{window.editingMateria=null;window.materiaDraft={};formErr='';overlay='materiaDialog';render()});
  document.getElementById('dialogMatSection')?.addEventListener('change',e=>handleMateriaSectionSelect(e.target));
