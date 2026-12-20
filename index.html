@@ -3414,7 +3414,7 @@ function renderProdExpandRow(p){
  const itemTipo=r=>r.kind==='pi'?'PI':(isInsumoIngredient(db.ingredients.find(x=>x.id===r.ingredientId))?'Insumo':'Matéria-prima');
  const itemUnit=r=>r.kind==='pi'?'un':(db.ingredients.find(x=>x.id===r.ingredientId)?.unit||'');
  const itemCost=r=>{const q=Number(r.qty)||0;if(r.kind==='pi'){const sub=db.products.find(x=>x.id===r.productId);return sub?productUnitCost(sub)*q:0}const ing=db.ingredients.find(x=>x.id===r.ingredientId);return (Number(ing?.cost)||0)*q};
- const fxRows=d.recipe.map((r,i)=>`<tr><td>${esc(itemName(r))}</td><td>${itemTipo(r)}</td><td><input type="number" min="0" step="any" data-fx-qty="${i}" value="${Number(r.qty)||0}" style="width:70px"> ${esc(itemUnit(r))}</td><td style="text-align:right">${money(itemCost(r))}</td><td style="text-align:center"><button type="button" class="icon-btn" data-fx-del="${i}" title="Remover">🗑️</button></td></tr>`).join('');
+ const fxRows=d.recipe.map((r,i)=>`<tr><td>${r.kind!=='pi'&&db.ingredients.some(x=>x.id===r.ingredientId)?`<a href="#" data-fx-edit="${r.ingredientId}" title="Editar esta matéria-prima (custo, unidade, estoque...)" style="color:inherit;text-decoration:underline dotted;cursor:pointer">${esc(itemName(r))} ✏️</a>`:esc(itemName(r))}</td><td>${itemTipo(r)}</td><td><input type="number" min="0" step="any" data-fx-qty="${i}" value="${Number(r.qty)||0}" style="width:70px"> ${esc(itemUnit(r))}</td><td style="text-align:right">${money(itemCost(r))}</td><td style="text-align:center"><button type="button" class="icon-btn" data-fx-del="${i}" title="Remover">🗑️</button></td></tr>`).join('');
  const ingOpts=db.ingredients.filter(x=>x.active!==false).map(x=>`<option value="ing|${x.id}">${esc(x.name)}${isInsumoIngredient(x)?' (insumo)':''}</option>`).join('');
  const piOpts=db.products.filter(x=>x.type==='pi'&&x.id!==p.id).map(x=>`<option value="pi|${x.id}">${esc(x.name)} (PI)</option>`).join('');
  const cats=db.categories.map(c=>`<option value="${c.id}" ${c.id===d.info.cat?'selected':''}>${esc(c.name)}</option>`).join('');
@@ -4343,6 +4343,7 @@ document.querySelectorAll('[data-fx-add]').forEach(e=>e.onclick=()=>{
  window.expDraft.recipe.push(k==='pi'?{id:uuidLike(),kind:'pi',productId:id,qty:q}:{id:uuidLike(),kind:'materia',ingredientId:id,qty:q});
  render();
 });
+document.querySelectorAll('[data-fx-edit]').forEach(e=>e.onclick=ev=>{ev.preventDefault();ev.stopPropagation();collectExpDraft();const mid=e.dataset.fxEdit;const m=db.ingredients.find(x=>x.id===mid);if(!m)return;window.editingMateria=mid;window.materiaDraft={name:m.name,unit:m.unit,stock:m.stock,cost:m.cost,section:m.section||'',purchaseUnitLabel:m.purchaseUnitLabel||'',purchaseUnitQty:m.purchaseUnitQty||'',expiryDate:m.expiryDate||'',lowStockThreshold:m.lowStockThreshold||''};formErr='';overlay='materiaDialog';render()});
 document.querySelectorAll('[data-fx-del]').forEach(e=>e.onclick=async()=>{
  collectExpDraft();
  if(!await uiConfirm('Remover este item da ficha técnica?'))return;
