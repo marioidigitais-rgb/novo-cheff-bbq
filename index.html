@@ -593,6 +593,12 @@ async function loadMenuFromSupabase(){
    }
   }catch(e){}
   try{
+   const ecR=await sb.from('extra_costs').select('id,name,mode,value,active,excluded');
+   if(!ecR.error&&ecR.data&&ecR.data.length){
+    db.extraCosts=ecR.data.map(c=>{let ex=[];try{ex=JSON.parse(c.excluded||'[]')}catch(e){}return {id:c.id,name:c.name,mode:c.mode,value:Number(c.value)||0,active:c.active!==false,excluded:Array.isArray(ex)?ex:[]}});
+   }
+  }catch(e){}
+  try{
    // Busca as despesas fixas à parte: se a tabela "expenses" ainda não
    // existir no Supabase, essa consulta falha sozinha sem derrubar o
    // restante do carregamento.
@@ -938,6 +944,17 @@ async function syncExpensesToSupabase(){
   console.error('Não foi possível sincronizar as despesas fixas com o Supabase:',e);
  }
 }
+async function syncExtraCostsToSupabase(){
+ if(__snapEquals('extraCosts',db.extraCosts||[]))return;
+ try{
+  const rows=(db.extraCosts||[]).map(c=>({id:c.id,name:c.name,mode:c.mode,value:Number(c.value)||0,active:c.active!==false,excluded:JSON.stringify(c.excluded||[])}));
+  await __upsertAndPrune('extra_costs',rows);
+  __snapCommit('extraCosts',db.extraCosts||[]);
+ }catch(e){
+  // A tabela "extra_costs" pode não existir ainda — os dados continuam salvos neste aparelho.
+  console.error('Não foi possível sincronizar os custos de produção com o Supabase:',e);
+ }
+}
 async function syncIngredientsToSupabase(){
  if(__snapEquals('ingredients',db.ingredients))return;
  try{
@@ -1204,6 +1221,7 @@ async function syncAllToSupabase(){
  await syncMateriaSectionsToSupabase();
  await syncCashClosingsToSupabase();
  await syncExpensesToSupabase();
+ await syncExtraCostsToSupabase();
  await syncIngredientsToSupabase();
  await syncAddonsToSupabase();
  await syncProductsToSupabase();
@@ -1300,6 +1318,7 @@ function startSupabaseRealtime(){
    .on('postgres_changes',{event:'*',schema:'public',table:'materia_sections'},__scheduleRealtimeReload)
    .on('postgres_changes',{event:'*',schema:'public',table:'cash_closings'},__scheduleRealtimeReload)
    .on('postgres_changes',{event:'*',schema:'public',table:'expenses'},__scheduleRealtimeReload)
+   .on('postgres_changes',{event:'*',schema:'public',table:'extra_costs'},__scheduleRealtimeReload)
    .on('postgres_changes',{event:'*',schema:'public',table:'product_recipe_items'},__scheduleRealtimeReload)
    .on('postgres_changes',{event:'*',schema:'public',table:'coupons'},__scheduleRealtimeReload)
    .subscribe();
@@ -1450,22 +1469,63 @@ function fichaCostBreakdown(p){
   }
  }else{materias=productUnitCost(p)}
  const servicos=p&&p.type==='pi'?0:serviceCostPerItem();
- const total=materias+insumos+pis+servicos;
  const price=Number(p&&p.price)||0;
- return {materias,insumos,pis,servicos,total,price,margin:price-total,marginPct:price>0?(price-total)/price*100:0};
+ const ex=extrasSummary(p);
+ const base=materias+insumos+pis+servicos;
+ const extras=ex.fixed+price*ex.pct/100;
+ const total=base+extras;
+ return {materias,insumos,pis,servicos,base,extras,extrasFixed:ex.fixed,pctSum:ex.pct,total,price,margin:price-total,marginPct:price>0?(price-total)/price*100:0};
 }
 function targetMarginPct(){const v=Number(db.settings?.targetMarginPct);return Number.isFinite(v)&&v>=0&&v<95?v:60}
 function suggestedPrice(cost){const t=targetMarginPct();return cost>0&&t<95?Math.ceil(cost/(1-t/100)*2)/2:0}
+const EXTRA_COST_MODES={monthly:'Valor mensal rateado pelos itens vendidos (30 dias)',unit:'Valor fixo por unidade vendida',percent:'% do preço de venda',delivery:'Por entrega (rateado pelos itens, só pedidos de entrega)'};
+function extraModeShort(c){return ({monthly:'mensal rateado',unit:'por unidade',percent:(Number(c.value)||0)+'% do preço',delivery:'entrega rateada'})[c.mode]||''}
+function deliveryOrdersStats(){
+ const since=Date.now()-30*864e5;
+ const os=(db.orders||[]).filter(o=>o.status!=='cancelado'&&new Date(o.createdAt).getTime()>=since);
+ const items=os.reduce((s,o)=>s+(o.items||[]).reduce((a,x)=>a+(Number(x.qty)||0),0),0);
+ const deliveries=os.filter(o=>o.customer&&o.customer.delivery==='entrega').length;
+ return {items,deliveries,orders:os.length};
+}
+// Custo (R$) que o custo adicional `c` coloca em UM item vendido, ao preço `price`.
+function extraCostPerItem(c,price){
+ if(!c||c.active===false)return 0;
+ const v=Number(c.value)||0;
+ if(c.mode==='unit')return v;
+ if(c.mode==='percent')return price>0?price*v/100:0;
+ if(c.mode==='monthly'){const n=itemsSoldLast30Days();return n>0?v/n:0}
+ if(c.mode==='delivery'){const st=deliveryOrdersStats();return st.items>0?v*st.deliveries/st.items:0}
+ return 0;
+}
+function isCostExcluded(c,p){return Array.isArray(p.exclCosts)?p.exclCosts.includes(c.id):(c.excluded||[]).includes(p.id)}
+// Soma dos custos adicionais do produto: parte fixa em R$ e soma dos % do preço.
+function extrasSummary(p){
+ const out={fixed:0,pct:0};
+ if(!p||p.type==='pi')return out;
+ (db.extraCosts||[]).forEach(c=>{
+  if(c.active===false||isCostExcluded(c,p))return;
+  if(c.mode==='percent')out.pct+=Number(c.value)||0;else out.fixed+=extraCostPerItem(c,0);
+ });
+ return out;
+}
+function expExtraHtml(p,d){
+ const list=(db.extraCosts||[]).filter(c=>c.active!==false);
+ if(d.info.type==='pi'||!list.length)return '';
+ const price=Number(d.info.price)||0;
+ return `<div style="margin-top:10px;font-size:13px"><b>Custos adicionais por item</b>${list.map(c=>{const on=!(d.excl||[]).includes(c.id);return `<label style="display:flex;gap:6px;align-items:center;margin-top:3px;cursor:pointer"><input type="checkbox" data-ex-cost="${c.id}" ${on?'checked':''}><span style="flex:1">${esc(c.name)} <span class="meta">(${extraModeShort(c)})</span></span><b data-ec-val="${c.id}">${money(extraCostPerItem(c,price))}</b></label>`}).join('')}<div class="meta" style="margin-top:4px">Desmarque o que não se aplica a este produto.</div></div>`;
+}
 function lastEntryUnitCost(pid){
  const m=(db.stockMovements||[]).filter(x=>x.productId===pid&&x.type==='entrada'&&Number(x.unitPrice)>0).sort((a,b)=>new Date(b.date)-new Date(a.date))[0];
  return m?Number(m.unitPrice):0;
 }
 // Custo-base para sugerir preço: ficha técnica (se houver) ou última entrada do produto.
 function pricingBase(p){
- if(productHasRecipe(p)){return {cost:fichaCostBreakdown(p).total,source:'ficha técnica'}}
+ if(productHasRecipe(p)){const b=fichaCostBreakdown(p);return {cost:b.total,fixed:b.base+b.extrasFixed,pct:b.pctSum,source:'ficha técnica'}}
+ const ex=extrasSummary(p);
  const c=lastEntryUnitCost(p.id);
  const serv=p.type==='pi'?0:serviceCostPerItem();
- return {cost:c>0?c+serv:0,source:'última entrada'};
+ const fixed=c>0?c+serv+ex.fixed:0;
+ return {cost:fixed,fixed,pct:ex.pct,source:'última entrada'};
 }
 // Três sugestões a partir da margem-alvo configurada: recomendado (alvo), equilibrado (alvo-10) e aceitável (alvo-20).
 function expItemCost(r){
@@ -1474,21 +1534,22 @@ function expItemCost(r){
  const ing=db.ingredients.find(x=>x.id===r.ingredientId);return (Number(ing?.cost)||0)*q;
 }
 function expSuggestHtml(p,d){
- const base=pricingBase({...p,recipe:d.recipe,type:d.info.type});const sg=priceSuggestions(base.cost);
+ const base=pricingBase({...p,recipe:d.recipe,type:d.info.type,exclCosts:d.excl});const sg=priceSuggestions(base.fixed,base.pct);
  if(!sg.length)return '<div class="meta">💡 Sugestão de preço indisponível: sem custo (adicione itens à ficha técnica ou registre uma entrada de estoque).</div>';
- return `<div class="meta" style="margin-bottom:4px">💡 Sugestões de preço · custo ${money(base.cost)} (${base.source})</div><div style="display:flex;gap:6px;flex-wrap:wrap">${sg.map(x=>`<button type="button" class="btn" data-sug-price="${x.price}" title="${x.hint} · lucro ${money(x.profit)}" style="flex:1;min-width:110px;text-align:center"><b>${x.label}</b><br>${money(x.price)}<br><span class="meta">margem ${x.margin.toFixed(0)}%</span></button>`).join('')}</div>`;
+ return `<div class="meta" style="margin-bottom:4px">💡 Sugestões de preço · custo ${money(base.fixed)}${base.pct?` + ${base.pct}% do preço`:''} (${base.source})</div><div style="display:flex;gap:6px;flex-wrap:wrap">${sg.map(x=>`<button type="button" class="btn" data-sug-price="${x.price}" title="${x.hint} · lucro ${money(x.profit)}" style="flex:1;min-width:110px;text-align:center"><b>${x.label}</b><br>${money(x.price)}<br><span class="meta">margem ${x.margin.toFixed(0)}%</span></button>`).join('')}</div>`;
 }
 function bindSugButtons(){
  document.querySelectorAll('[data-sug-price]').forEach(e=>e.onclick=()=>{collectExpDraft();window.expDraft.info.price=Number(e.dataset.sugPrice)||0;render()});
 }
 function expMarginInfo(p,d){
- const base=pricingBase({...p,recipe:d.recipe,type:d.info.type});
- const cost=base.cost,price=Number(d.info.price)||0,profit=price-cost;
- return {cost,price,profit,pct:price>0?profit/price*100:0,markup:cost>0?profit/cost*100:0,source:base.source};
+ const base=pricingBase({...p,recipe:d.recipe,type:d.info.type,exclCosts:d.excl});
+ const price=Number(d.info.price)||0;
+ const cost=base.fixed+price*base.pct/100,profit=price-cost;
+ return {cost,price,profit,pct:price>0?profit/price*100:0,markup:cost>0?profit/cost*100:0,source:base.source,fixedOk:base.fixed>0};
 }
 function expMarginHtml(p,d){
  const m=expMarginInfo(p,d);
- if(!(m.cost>0))return '<span class="meta">Margem indisponível: produto sem custo.</span>';
+ if(!m.fixedOk)return '<span class="meta">Margem indisponível: produto sem custo.</span>';
  const col=m.profit<0?'#c0392b':(m.pct<targetMarginPct()-20?'#d68910':'var(--ok)');
  return `<b style="color:${col}">Margem ${m.pct.toFixed(1)}%</b> · lucro ${money(m.profit)} por unidade · markup ${m.markup.toFixed(0)}% <span class="meta">(custo ${money(m.cost)} · ${m.source})</span>`;
 }
@@ -1498,19 +1559,17 @@ function updateExpMargin(){
   collectExpDraft();
   const a=document.getElementById('expMarginCell');if(a)a.innerHTML=expMarginHtml(p,d);
   d.recipe.forEach((r,i)=>{const c=document.querySelector('[data-fx-cost="'+i+'"]');if(c)c.textContent=money(expItemCost(r))});
+  (db.extraCosts||[]).forEach(c=>{const e=document.querySelector('[data-ec-val="'+c.id+'"]');if(e)e.textContent=money(extraCostPerItem(c,Number(d.info.price)||0))});
   const sc=document.getElementById('expSugCell');if(sc){sc.innerHTML=expSuggestHtml(p,d);bindSugButtons()}
   const h=document.getElementById('expHeadInfo');if(h){const m=expMarginInfo(p,d);h.textContent=`custo total ${money(m.cost)} · preço ${money(m.price)} · lucro ${money(m.profit)} (${m.pct.toFixed(1)}%)`}
  }catch(e){}
 }
-function priceSuggestions(cost){
+function priceSuggestions(cost,pct){
+ pct=Number(pct)||0;
  if(!(cost>0))return [];
  const t=targetMarginPct();
- const mk=(label,m,hint)=>{m=Math.max(0,m);const price=Math.ceil(cost/(1-m/100)*2)/2;return {label,hint,margin:m,price,profit:price-cost}};
- return [
-  mk('Recomendado',t,'margem-alvo'),
-  mk('Equilibrado',t-10,'bom giro e lucro'),
-  mk('Aceitável',t-20,'mínimo para cobrir custos')
- ];
+ const mk=(label,m,hint)=>{m=Math.max(0,m);const den=1-m/100-pct/100;if(den<=0.05)return null;const price=Math.ceil(cost/den*2)/2;return {label,hint,margin:m,price,profit:price-cost-price*pct/100}};
+ return [mk('Recomendado',t,'margem-alvo'),mk('Equilibrado',t-10,'bom giro e lucro'),mk('Aceitável',t-20,'mínimo para cobrir custos')].filter(Boolean);
 }
 function fichaCustoHtml(p){
  const b=fichaCostBreakdown(p);
@@ -1520,7 +1579,7 @@ function fichaCustoHtml(p){
  const sug=suggestedPrice(b.total);
  const pct=b.price>0?(b.margin/b.price*100):0;
  const stock=productHasRecipe(p)?getProductStock(p):null;
- return `<div class="cardbox" style="margin-top:14px"><h3 style="margin:0 0 6px">💰 Custo e preço de venda</h3>${row('Matérias-primas',money(b.materias))}${row('Insumos (embalagens)',money(b.insumos))}${row('Produtos intermediários (PI)',money(b.pis))}${p.type==='pi'?'':row(servicoLabel,money(b.servicos))}<div class="row" style="margin-top:8px;border-top:1px solid var(--line);padding-top:6px"><b>Custo total</b><b>${money(b.total)}</b></div><div class="row" style="font-size:13px;margin-top:8px"><span>Margem desejada</span><span><input id="fichaTargetMargin" type="number" min="0" max="94" step="1" value="${targetMarginPct()}" style="width:70px;padding:4px"> %</span></div><div class="row" style="font-size:13px;margin-top:3px"><span>Preço sugerido</span><b id="fichaSugestao">${sug?money(sug):'—'}</b></div><div class="row" style="font-size:13px;margin-top:3px"><span>Preço de venda atual</span><span>${money(b.price)}</span></div><div class="row" style="font-size:13px;margin-top:3px"><span>Lucro por unidade</span><span id="fichaLucro" style="color:${b.margin>=0?'var(--ok)':'#c0392b'}">${money(b.margin)} (${pct.toFixed(1)}%)</span></div>${stock!==null?`<div class="row" style="font-size:13px;margin-top:6px"><span>Estoque disponível (pelos insumos e matérias-primas)</span><b>${stock}</b></div>`:''}<div class="row" style="margin-top:8px"><button type="button" class="btn" id="goDespesas" style="font-size:12px">+ Cadastrar despesas fixas</button></div></div>`;
+ return `<div class="cardbox" style="margin-top:14px"><h3 style="margin:0 0 6px">💰 Custo e preço de venda</h3>${row('Matérias-primas',money(b.materias))}${row('Insumos (embalagens)',money(b.insumos))}${row('Produtos intermediários (PI)',money(b.pis))}${p.type==='pi'?'':row(servicoLabel,money(b.servicos))}${b.extras>0?row('Custos adicionais (carvão, gás, entrega...)',money(b.extras)):''}<div class="row" style="margin-top:8px;border-top:1px solid var(--line);padding-top:6px"><b>Custo total</b><b>${money(b.total)}</b></div><div class="row" style="font-size:13px;margin-top:8px"><span>Margem desejada</span><span><input id="fichaTargetMargin" type="number" min="0" max="94" step="1" value="${targetMarginPct()}" style="width:70px;padding:4px"> %</span></div><div class="row" style="font-size:13px;margin-top:3px"><span>Preço sugerido</span><b id="fichaSugestao">${sug?money(sug):'—'}</b></div><div class="row" style="font-size:13px;margin-top:3px"><span>Preço de venda atual</span><span>${money(b.price)}</span></div><div class="row" style="font-size:13px;margin-top:3px"><span>Lucro por unidade</span><span id="fichaLucro" style="color:${b.margin>=0?'var(--ok)':'#c0392b'}">${money(b.margin)} (${pct.toFixed(1)}%)</span></div>${stock!==null?`<div class="row" style="font-size:13px;margin-top:6px"><span>Estoque disponível (pelos insumos e matérias-primas)</span><b>${stock}</b></div>`:''}<div class="row" style="margin-top:8px"><button type="button" class="btn" id="goDespesas" style="font-size:12px">+ Cadastrar despesas fixas</button></div></div>`;
 }
 function uiDialog({title='',message='',input=null,okText='Confirmar',cancelText='Cancelar',alertOnly=false}){
  return new Promise(resolve=>{
@@ -1825,6 +1884,7 @@ function save(){
 async function load(){try{db=JSON.parse(localStorage.getItem(KEY))||structuredClone(DEFAULT)}catch(e){db=structuredClone(DEFAULT)}normalize();window.lastSeenOrderCount=db.orders.length;window.menuLoading=(route==='client');render();await loadMenuFromSupabase();normalize();if(window.supabaseMenuLoaded)__seedSyncSnapshot();window.menuLoading=false;render();startSupabaseRealtime()}
 function normalize(){db.settings??=structuredClone(DEFAULT.settings);db.settings.storeName='Novo Cheff BBQ';db.settings.print??={font:'14px monospace',paper:'80mm',order:'produto,adicionais,cliente,endereco,pagamento,total',estimatedTime:'30 a 45 minutos'};db.settings.print.estimatedTime??='30 a 45 minutos';db.settings.messages??=structuredClone(DEFAULT.settings.messages);db.settings.messages.saudacao??=DEFAULT.settings.messages.saudacao;db.settings.messages.retirada??=DEFAULT.settings.messages.retirada;db.settings.messages.entrega??=DEFAULT.settings.messages.entrega;db.settings.messages.mesa??=DEFAULT.settings.messages.mesa;db.settings.messages.encerramento??=DEFAULT.settings.messages.encerramento;db.settings.messages.cancelamento??=DEFAULT.settings.messages.cancelamento;db.settings.messages.fechado??=DEFAULT.settings.messages.fechado;db.settings.loyalty??={active:false,every:10,creditValue:20};db.categories??=structuredClone(DEFAULT.categories);db.categories.forEach(c=>{c.active=c.active!==false;c.upsell=!!c.upsell});db.products??=[];db.packageTypes??=[];db.addons??=[];db.neighborhoods??=[];db.neighborhoods.forEach(n=>{n.municipio=n.municipio||'';n.active=n.active!==false});db.payments??=structuredClone(DEFAULT.payments);db.hours??=structuredClone(DEFAULT.hours);db.tables??=[];db.riders??=[];db.riders.forEach(r=>{r.active=r.active!==false;r.createdAt=r.createdAt||new Date().toISOString();r.dailyRate=Number(r.dailyRate)||0});db.employees??=[];db.employees.forEach(e=>{e.active=e.active!==false;e.createdAt=e.createdAt||new Date().toISOString();e.dailyRate=Number(e.dailyRate)||0;e.role=e.role||'';e.phone=e.phone||''});db.orders??=[];db.ingredients??=[];db.materiaSections??=[{id:uuidLike(),name:'Embalagens'},{id:uuidLike(),name:'Hortifruti'},{id:uuidLike(),name:'Molhos'},{id:uuidLike(),name:'Carnes'}];db.cash??={open:false,initial:0,movements:[]};db.cash.initialMethod=db.cash.initialMethod||'cash';db.cashClosings??=[];db.expenses??=[];db.expenses.forEach(e=>{e.active??=true;e.monthlyValue=Number(e.monthlyValue)||0});db.customers??=[];db.suppliers??=[];db.suppliers.forEach(s=>{s.desc=s.desc||'';s.cnpj=s.cnpj||'';s.phone=s.phone||'';s.ie=s.ie||'';s.street=s.street||'';s.number=s.number||'';s.neighborhood=s.neighborhood||'';s.cep=s.cep||''});db.stockMovements??=[];db.materiaMovements??=[];db.addons.forEach(a=>{a.min??=0;a.max??=1});db.products.forEach(p=>{p.addons=(p.addons||[]).map(x=>typeof x==='string'?{id:x,max:db.addons.find(y=>y.id===x)?.max||1}:x).filter(x=>x&&x.id&&db.addons.some(a=>a.id===x.id));p.showStock??=false;p.oldPrice=Number(p.oldPrice)||0;p.photos=(p.photos&&p.photos.length)?p.photos:(p.photo?[p.photo]:[]);p.photo=p.photos[0]||null;p.type=p.type==='pi'?'pi':'pa';p.packageType=p.packageType||'';p.recipe=(p.recipe||[]).map(r=>r&&r.kind==='pi'?{id:r.id&&isUuidLike(r.id)?r.id:uuidLike(),kind:'pi',productId:r.productId,qty:Number(r.qty)||0}:{id:r&&r.id&&isUuidLike(r.id)?r.id:uuidLike(),kind:'materia',ingredientId:r.ingredientId,qty:Number(r&&r.qty)||0,...(r&&r.unit?{unit:String(r.unit)}:{})})});db.ingredients.forEach(m=>{m.stock=Number(m.stock)||0;m.cost=Number(m.cost)||0;m.active??=true;m.section=m.section||'';m.purchaseUnitLabel=m.purchaseUnitLabel||'';m.purchaseUnitQty=Number(m.purchaseUnitQty)||0;m.expiryDate=m.expiryDate||''});db.ingredients.forEach(m=>{if(!isUuidLike(m.id)){const oldId=m.id,newId=uuidLike();m.id=newId;db.products.forEach(p=>{(p.recipe||[]).forEach(r=>{if(r.kind!=='pi'&&r.ingredientId===oldId)r.ingredientId=newId})})}});db.packageTypes.forEach(t=>{if(!isUuidLike(t.id)){const oldId=t.id,newId=uuidLike();t.id=newId;db.products.forEach(p=>{if(p.packageType===oldId)p.packageType=newId})}});db.payments.forEach(p=>{p.showClient??=true;p.fee=Number(p.fee)||0;p.feeFixed=Number(p.feeFixed)||0});db.coupons??=[];db.coupons.forEach(c=>{c.code=String(c.code||'').toUpperCase();c.type=c.type==='fixed'?'fixed':'percent';c.value=Number(c.value)||0;c.active??=true;c.usedCount=Number(c.usedCount)||0;c.maxUses=c.maxUses?Number(c.maxUses):null});db.hourExceptions??=[];
  db.customerSeq??=0;
+ db.extraCosts??=[];db.extraCosts.forEach(c=>{c.mode=['monthly','unit','percent','delivery'].includes(c.mode)?c.mode:'unit';c.value=Number(c.value)||0;c.active=c.active!==false;c.excluded=Array.isArray(c.excluded)?c.excluded:[]});
  db.customers.forEach(c=>{
   c.addresses??=[];
   if(!c.addresses.length&&(c.street||c.address)){
@@ -2223,6 +2283,7 @@ function renderOverlay(){
  if(overlay==='newRider')return renderNewRiderDialog();
  if(overlay==='newFuncionario')return renderNewFuncionarioDialog();
  if(overlay==='newDespesa')return renderNewDespesaDialog();
+ if(overlay==='extraCostDialog')return renderExtraCostDialog();
  if(overlay==='productComposition')return renderProductCompositionModal();
  if(overlay==='perdaDialog')return renderPerdaDialog();
  if(overlay==='staffPay')return renderStaffPayDialog();
@@ -3432,7 +3493,7 @@ function renderStockGeral(){
  <div class="cardbox"><h3>Adicionais</h3>${db.addons.map(a=>`<div class="itemrow"><div class="row"><b>${esc(a.name)}</b>${unlocked?`<input autocomplete="off" data-editstock="addon|${a.id}" type="number" min="0" value="${a.stock}" style="width:90px;text-align:right;background:var(--bg);color:var(--cream);border:1px solid var(--line);border-radius:6px;padding:6px">`:`<span class="${a.stock?'price':'sold'}">${a.stock}</span>`}</div></div>`).join('')||'<span class="meta">Nenhum adicional cadastrado.</span>'}</div>`;
 }
 function cloneProdDraft(p){
- return JSON.parse(JSON.stringify({info:{name:p.name,cat:p.cat,price:p.price,type:p.type==='pi'?'pi':'pa',active:!!p.active,showStock:!!p.showStock,desc:p.desc||'',lowStock:p.lowStockThreshold||0,stock:productHasRecipe(p)?0:(Number(p.stock)||0)},recipe:(p.recipe||[]).map(r=>({...r})),addons:(p.addons||[]).map(a=>({...a}))}));
+ return JSON.parse(JSON.stringify({info:{name:p.name,cat:p.cat,price:p.price,type:p.type==='pi'?'pi':'pa',active:!!p.active,showStock:!!p.showStock,desc:p.desc||'',lowStock:p.lowStockThreshold||0,stock:productHasRecipe(p)?0:(Number(p.stock)||0)},recipe:(p.recipe||[]).map(r=>({...r})),addons:(p.addons||[]).map(a=>({...a})),excl:(db.extraCosts||[]).filter(c=>c.active!==false&&(c.excluded||[]).includes(p.id)).map(c=>c.id)}));
 }
 function collectExpDraft(){
  const d=window.expDraft;if(!d)return;
@@ -3444,6 +3505,7 @@ function collectExpDraft(){
   if(g('expStock'))d.info.stock=Math.max(0,Number(g('expStock').value)||0);
  }
  d.recipe.forEach((r,i)=>{const q=document.querySelector('[data-fx-qty="'+i+'"]');if(q)r.qty=Math.max(0,Number(q.value)||0);const us=document.querySelector('[data-fx-unit="'+i+'"]');if(us&&r.kind!=='pi'){const ing=db.ingredients.find(x=>x.id===r.ingredientId);if(ing&&us.value&&us.value!==ing.unit)r.unit=us.value;else delete r.unit}});
+ const ecs=document.querySelectorAll('[data-ex-cost]');if(ecs.length)d.excl=[...ecs].filter(x=>!x.checked).map(x=>x.dataset.exCost);
  if(document.querySelector('[data-ex-addon]')){
   d.addons=[...document.querySelectorAll('[data-ex-addon]:checked')].map(x=>{const aid=x.dataset.exAddon;const a=db.addons.find(y=>y.id===aid);const mi=document.querySelector('[data-ex-max="'+aid+'"]');return {id:aid,max:Math.max(1,Math.min(a?a.max:1,Number(mi?.value)||1))}});
  }
@@ -3478,6 +3540,7 @@ function renderProdExpandRow(p){
     <table class="exp-table"><thead><tr><th>Item</th><th>Tipo</th><th>Qtd</th><th style="text-align:right">Custo</th><th></th></tr></thead><tbody>${fxRows||'<tr><td colspan="5" class="meta">Sem itens na ficha técnica.</td></tr>'}</tbody></table>
     <div class="exp-add"><select id="fxAddSel"><option value="">Adicionar item...</option><optgroup label="Matérias-primas e insumos">${ingOpts}</optgroup>${piOpts?`<optgroup label="Produtos intermediários">${piOpts}</optgroup>`:''}</select><input type="number" id="fxAddQty" min="0" step="any" value="1" style="width:70px"><button type="button" class="btn" data-fx-add>+ Adicionar</button></div>
     <div class="meta" style="margin-top:6px">Serviços (despesas fixas): ${money(fc.servicos)} por item</div>
+    <div id="expExtraBox">${expExtraHtml(p,d)}</div>
    </div>
    <div class="exp-col"><h4>ℹ️ Informações do produto</h4>
     <table class="exp-table"><thead><tr><th>Campo</th><th>Valor</th></tr></thead><tbody>
@@ -3516,6 +3579,7 @@ function saveExpDraft(){
  p.recipe=d.recipe.map(r=>({...r,id:(r.id&&isUuidLike(r.id))?r.id:uuidLike()}));
  if(!productHasRecipe(p))p.stock=d.info.stock;
  p.addons=p.type==='pi'?[]:d.addons.map(a=>({...a}));
+ (db.extraCosts||[]).forEach(c=>{if(c.active===false)return;const ex=c.excluded||[];const want=(d.excl||[]).includes(c.id);const has=ex.includes(p.id);if(want&&!has)c.excluded=[...ex,p.id];else if(!want&&has)c.excluded=ex.filter(x=>x!==p.id)});
  save();
  window.expDraft=cloneProdDraft(p);
  window.expFlash='✓ Alterações salvas';
@@ -3830,7 +3894,36 @@ function renderCadastroDespesas(){
   </div>
   <div class="addon-meta">💰 Valor mensal: ${money(e.monthlyValue||0)}</div>
  </div>`).join('')||'<span class="meta">Nenhuma despesa fixa cadastrada. Clique em "Cadastrar nova despesa fixa" para começar.</span>'}
+ </div>`+renderExtraCostsCard();
+}
+function renderExtraCostsCard(){
+ const list=(db.extraCosts||[]).slice().sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'));
+ const st=deliveryOrdersStats();
+ return `<div class="cardbox" style="margin-top:16px">
+ <button class="primary" id="newExtraCostBtn" style="width:100%;margin-bottom:12px">➕ Cadastrar custo de produção</button>
+ <h3>Custos de produção</h3>
+ <p class="meta" style="margin:6px 0 10px">Entram no custo de cada produto (e nas sugestões de preço): carvão, gás, mão de obra, frete e combustível do motoboy etc. Em cada produto você pode desmarcar os que não se aplicam. Não alteram o relatório de lucro do período.</p>
+ ${list.map(c=>`<div class="addon-item" data-clickextracost="${c.id}"><div class="addon-header"><div class="addon-info"><b class="addon-name">${esc(c.name)}</b></div><span class="addon-status ${c.active!==false?'status-active':'status-inactive'}">${c.active!==false?'Ativo':'Inativo'}</span></div><div class="addon-meta">💰 ${c.mode==='percent'?(Number(c.value)||0)+'% do preço':money(c.value||0)} · ${esc(EXTRA_COST_MODES[c.mode]||'')}${c.mode!=='percent'&&c.mode!=='unit'?` → ${money(extraCostPerItem(c,0))} por item`:''}</div></div>`).join('')||'<span class="meta">Nenhum custo de produção cadastrado.</span>'}
+ <p class="meta" style="margin-top:8px">Base do rateio (últimos 30 dias): ${st.orders} pedidos · ${st.items} itens · ${st.deliveries} entregas.</p>
  </div>`;
+}
+function renderExtraCostDialog(){
+ const isEdit=!!window.editingExtraCost;
+ const d=window.extraCostDraft||{};
+ const active=d.active!==false;
+ const mode=d.mode||'unit';
+ return `<div class="overlay show"><div class="panel" style="max-width:500px">
+ <div class="head"><h2>${isEdit?'Editar custo de produção':'Cadastrar custo de produção'}</h2><button class="x" id="closeOverlay">×</button></div>
+ <div class="field"><label>Nome</label><input autocomplete="off" id="ecName" value="${esc(d.name||'')}" placeholder="Ex.: Carvão, Gás, Mão de obra, Frete motoboy"></div>
+ <div class="field"><label>Como o custo é calculado</label><select id="ecMode">${Object.entries(EXTRA_COST_MODES).map(([k,v])=>`<option value="${k}" ${k===mode?'selected':''}>${esc(v)}</option>`).join('')}</select></div>
+ <div class="field"><label id="ecValueLabel">${mode==='percent'?'Percentual (%)':mode==='monthly'?'Valor mensal (R$)':mode==='delivery'?'Valor por entrega (R$)':'Valor por unidade (R$)'}</label><input autocomplete="off" id="ecValue" type="text" inputmode="decimal" value="${d.value!==undefined&&d.value!==''?String(d.value).replace('.',','):''}" placeholder="0,00"></div>
+ <p class="meta" style="margin-bottom:10px">${mode==='delivery'?'Ex.: combustível fixo do motoboy R$ 10,00 por entrega. O sistema divide pelos itens: valor × entregas ÷ itens vendidos nos últimos 30 dias.':mode==='monthly'?'Ex.: gás R$ 400,00 por mês. O sistema divide pelos itens vendidos nos últimos 30 dias.':mode==='percent'?'Ex.: taxa do cartão ou imposto. O percentual incide sobre o preço de venda.':'Ex.: carvão R$ 0,80 por item vendido.'}</p>
+ <div class="field"><label>Status</label><div class="row" style="justify-content:flex-start;gap:10px"><button type="button" class="toggle-btn ${active?'active':''}" id="ecActiveToggle"></button><span class="toggle-status ${active?'active':''}">${active?'Ativo':'Inativo'}</span></div></div>
+ ${formErr?'<div class="err">'+esc(formErr)+'</div>':''}
+ <button class="primary" id="saveExtraCost" style="width:100%;margin-top:14px">${isEdit?'Salvar alterações':'Cadastrar custo'}</button>
+ ${isEdit?`<button class="danger" style="width:100%;margin-top:8px" id="deleteExtraCost">🗑️ Excluir este custo</button>`:''}
+ <button class="ghost" id="cancelExtraCost" style="width:100%">Cancelar</button>
+ </div></div>`;
 }
 function renderCadastroAdicionais(){
  return `<h2>Cadastro · Adicionais</h2>
@@ -4403,6 +4496,7 @@ document.querySelectorAll('[data-fx-del]').forEach(e=>e.onclick=async()=>{
 bindSugButtons();
 document.querySelectorAll('[data-fx-qty]').forEach(e=>e.addEventListener('input',updateExpMargin));
 document.querySelectorAll('[data-fx-unit]').forEach(e=>e.addEventListener('change',updateExpMargin));
+document.querySelectorAll('[data-ex-cost]').forEach(e=>e.addEventListener('change',updateExpMargin));
 document.querySelectorAll('[data-ex-save]').forEach(e=>e.onclick=()=>saveExpDraft());
 document.querySelectorAll('[data-ex-close]').forEach(e=>e.onclick=async()=>{if(expDirty()&&!await uiConfirm('Fechar sem salvar as alterações?'))return;window.expandedProd=null;window.expDraft=null;render()});
 document.getElementById('expPrice')?.addEventListener('input',moneyMaskOnInput);
@@ -4998,6 +5092,14 @@ document.getElementById('deleteProduct')?.addEventListener('click',async ()=>{le
  document.getElementById('deleteDespesaDialog')?.addEventListener('click',async ()=>{if(!window.editingDespesa)return;if(!await uiConfirm('Excluir esta despesa fixa?'))return;db.expenses=db.expenses.filter(x=>x.id!==window.editingDespesa);overlay=null;window.despesaDraft=null;window.editingDespesa=null;formErr='';save();render()});
  document.querySelectorAll('[data-clickdespesa]').forEach(e=>e.addEventListener('click',()=>{const ex=db.expenses.find(x=>x.id===e.dataset.clickdespesa);if(!ex)return;window.editingDespesa=ex.id;window.despesaDraft={name:ex.name,monthlyValue:ex.monthlyValue||0,active:ex.active!==false};formErr='';overlay='newDespesa';render();setTimeout(()=>document.getElementById('dpName')?.focus(),50)}));
  document.getElementById('cancelDespesaDialog')?.addEventListener('click',closeCurrentOverlay);
+ document.getElementById('newExtraCostBtn')?.addEventListener('click',()=>{window.editingExtraCost=null;window.extraCostDraft={active:true,mode:'unit'};formErr='';overlay='extraCostDialog';render();setTimeout(()=>document.getElementById('ecName')?.focus(),50)});
+ document.querySelectorAll('[data-clickextracost]').forEach(e=>e.addEventListener('click',()=>{const c=(db.extraCosts||[]).find(x=>x.id===e.dataset.clickextracost);if(!c)return;window.editingExtraCost=c.id;window.extraCostDraft={name:c.name,mode:c.mode,value:c.value,active:c.active!==false};formErr='';overlay='extraCostDialog';render()}));
+ const ecKeep=()=>{window.extraCostDraft=window.extraCostDraft||{};const g=id=>document.getElementById(id);if(g('ecName'))window.extraCostDraft.name=g('ecName').value;if(g('ecMode'))window.extraCostDraft.mode=g('ecMode').value;if(g('ecValue'))window.extraCostDraft.value=g('ecValue').value};
+ document.getElementById('ecMode')?.addEventListener('change',()=>{ecKeep();render()});
+ document.getElementById('ecActiveToggle')?.addEventListener('click',()=>{ecKeep();window.extraCostDraft.active=!(window.extraCostDraft.active!==false);render()});
+ document.getElementById('saveExtraCost')?.addEventListener('click',()=>{ecKeep();const d=window.extraCostDraft;const n=(d.name||'').trim(),v=parseFloat(String(d.value||'').replace(',','.'));if(!n){formErr='Informe o nome do custo.';render();return}if(!Number.isFinite(v)||v<0){formErr='Informe um valor válido.';render();return}if(d.mode==='percent'&&v>=95){formErr='O percentual deve ser menor que 95.';render();return}db.extraCosts=db.extraCosts||[];if(window.editingExtraCost){const c=db.extraCosts.find(x=>x.id===window.editingExtraCost);if(c){c.name=n;c.mode=d.mode;c.value=v;c.active=d.active!==false}}else{db.extraCosts.push({id:id('ec'),name:n,mode:d.mode||'unit',value:v,active:d.active!==false,excluded:[]})}overlay=null;window.extraCostDraft=null;window.editingExtraCost=null;formErr='';save();render()});
+ document.getElementById('deleteExtraCost')?.addEventListener('click',async()=>{if(!window.editingExtraCost)return;if(!await uiConfirm('Excluir este custo de produção?'))return;db.extraCosts=(db.extraCosts||[]).filter(x=>x.id!==window.editingExtraCost);overlay=null;window.extraCostDraft=null;window.editingExtraCost=null;formErr='';save();render()});
+ document.getElementById('cancelExtraCost')?.addEventListener('click',closeCurrentOverlay);
  document.getElementById('spType')?.addEventListener('change',e=>{window.staffPayDraft={type:e.target.value,personId:'',value:0};render()});
  document.getElementById('spPerson')?.addEventListener('change',e=>{const d=window.staffPayDraft=window.staffPayDraft||{type:'employee'};d.personId=e.target.value;const list=d.type==='rider'?db.riders:db.employees;const person=list.find(x=>x.id===d.personId);d.value=person?Number(person.dailyRate)||0:0;render()});
  document.getElementById('spValue')?.addEventListener('input',moneyMaskOnInput);
