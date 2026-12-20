@@ -3420,7 +3420,7 @@ function saveExpDraft(){
  if(!d.info.name.trim()||!(d.info.price>0)||!d.info.cat){uiAlert('Informe nome, categoria e preço válidos.');return}
  p.name=d.info.name.trim();p.cat=d.info.cat;p.price=d.info.price;p.type=d.info.type==='pi'?'pi':'pa';
  p.active=d.info.active;p.showStock=d.info.showStock;p.desc=(d.info.desc||'').trim();p.lowStockThreshold=d.info.lowStock>0?d.info.lowStock:null;
- p.recipe=d.recipe.map(r=>({...r}));
+ p.recipe=d.recipe.map(r=>({...r,id:(r.id&&isUuidLike(r.id))?r.id:uuidLike()}));
  if(!productHasRecipe(p))p.stock=d.info.stock;
  p.addons=p.type==='pi'?[]:d.addons.map(a=>({...a}));
  save();
@@ -4297,7 +4297,7 @@ document.querySelectorAll('[data-fx-add]').forEach(e=>e.onclick=()=>{
  const v=document.getElementById('fxAddSel')?.value||'';const q=Math.max(0,Number(document.getElementById('fxAddQty')?.value)||0);
  if(!v||!q){uiAlert('Escolha o item e a quantidade.');return}
  const [k,id]=v.split('|');
- window.expDraft.recipe.push(k==='pi'?{kind:'pi',productId:id,qty:q}:{kind:'materia',ingredientId:id,qty:q});
+ window.expDraft.recipe.push(k==='pi'?{id:uuidLike(),kind:'pi',productId:id,qty:q}:{id:uuidLike(),kind:'materia',ingredientId:id,qty:q});
  render();
 });
 document.querySelectorAll('[data-fx-del]').forEach(e=>e.onclick=async()=>{
