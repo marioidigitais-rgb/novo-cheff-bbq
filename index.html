@@ -1421,6 +1421,28 @@ function fichaCostBreakdown(p){
 }
 function targetMarginPct(){const v=Number(db.settings?.targetMarginPct);return Number.isFinite(v)&&v>=0&&v<95?v:60}
 function suggestedPrice(cost){const t=targetMarginPct();return cost>0&&t<95?Math.ceil(cost/(1-t/100)*2)/2:0}
+function lastEntryUnitCost(pid){
+ const m=(db.stockMovements||[]).filter(x=>x.productId===pid&&x.type==='entrada'&&Number(x.unitPrice)>0).sort((a,b)=>new Date(b.date)-new Date(a.date))[0];
+ return m?Number(m.unitPrice):0;
+}
+// Custo-base para sugerir preço: ficha técnica (se houver) ou última entrada do produto.
+function pricingBase(p){
+ if(productHasRecipe(p)){return {cost:fichaCostBreakdown(p).total,source:'ficha técnica'}}
+ const c=lastEntryUnitCost(p.id);
+ const serv=p.type==='pi'?0:serviceCostPerItem();
+ return {cost:c>0?c+serv:0,source:'última entrada'};
+}
+// Três sugestões a partir da margem-alvo configurada: recomendado (alvo), equilibrado (alvo-10) e aceitável (alvo-20).
+function priceSuggestions(cost){
+ if(!(cost>0))return [];
+ const t=targetMarginPct();
+ const mk=(label,m,hint)=>{m=Math.max(0,m);const price=Math.ceil(cost/(1-m/100)*2)/2;return {label,hint,margin:m,price,profit:price-cost}};
+ return [
+  mk('Recomendado',t,'margem-alvo'),
+  mk('Equilibrado',t-10,'bom giro e lucro'),
+  mk('Aceitável',t-20,'mínimo para cobrir custos')
+ ];
+}
 function fichaCustoHtml(p){
  const b=fichaCostBreakdown(p);
  const n=itemsSoldLast30Days();
@@ -3393,6 +3415,7 @@ function renderProdExpandRow(p){
      <tr><td>Nome</td><td><input id="expName" value="${esc(d.info.name)}"></td></tr>
      <tr><td>Categoria</td><td><select id="expCat">${cats}</select></td></tr>
      <tr><td>Preço de venda</td><td><input id="expPrice" inputmode="decimal" value="${moneyMaskFormat(d.info.price)}"></td></tr>
+     <tr><td colspan="2">${(()=>{const base=pricingBase({...p,recipe:d.recipe,type:d.info.type});const sg=priceSuggestions(base.cost);if(!sg.length)return '<div class="meta">💡 Sugestão de preço indisponível: sem custo (adicione itens à ficha técnica ou registre uma entrada de estoque).</div>';return `<div class="meta" style="margin-bottom:4px">💡 Sugestões de preço · custo ${money(base.cost)} (${base.source})</div><div style="display:flex;gap:6px;flex-wrap:wrap">${sg.map(x=>`<button type="button" class="btn" data-sug-price="${x.price}" title="${x.hint} · lucro ${money(x.profit)}" style="flex:1;min-width:110px;text-align:center"><b>${x.label}</b><br>${money(x.price)}<br><span class="meta">margem ${x.margin.toFixed(0)}%</span></button>`).join('')}</div>`})()}</td></tr>
      <tr><td>Tipo</td><td><select id="expType"><option value="pa" ${!isPI?'selected':''}>Produto final (PA)</option><option value="pi" ${isPI?'selected':''}>Produto intermediário (PI)</option></select></td></tr>
      ${hasR?'':`<tr><td>Estoque</td><td><input type="number" min="0" id="expStock" value="${d.info.stock}"></td></tr>`}
      <tr><td>Alerta de estoque baixo</td><td><input type="number" min="0" id="expLow" value="${d.info.lowStock||0}"></td></tr>
@@ -4305,6 +4328,7 @@ document.querySelectorAll('[data-fx-del]').forEach(e=>e.onclick=async()=>{
  if(!await uiConfirm('Remover este item da ficha técnica?'))return;
  window.expDraft.recipe.splice(Number(e.dataset.fxDel),1);render();
 });
+document.querySelectorAll('[data-sug-price]').forEach(e=>e.onclick=()=>{collectExpDraft();window.expDraft.info.price=Number(e.dataset.sugPrice)||0;render()});
 document.querySelectorAll('[data-ex-save]').forEach(e=>e.onclick=()=>saveExpDraft());
 document.querySelectorAll('[data-ex-close]').forEach(e=>e.onclick=async()=>{if(expDirty()&&!await uiConfirm('Fechar sem salvar as alterações?'))return;window.expandedProd=null;window.expDraft=null;render()});
 document.getElementById('expPrice')?.addEventListener('input',moneyMaskOnInput);
