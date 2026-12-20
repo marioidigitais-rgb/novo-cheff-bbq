@@ -1433,6 +1433,19 @@ function pricingBase(p){
  return {cost:c>0?c+serv:0,source:'última entrada'};
 }
 // Três sugestões a partir da margem-alvo configurada: recomendado (alvo), equilibrado (alvo-10) e aceitável (alvo-20).
+function expItemCost(r){
+ const q=Number(r.qty)||0;
+ if(r.kind==='pi'){const sub=db.products.find(x=>x.id===r.productId);return sub?productUnitCost(sub)*q:0}
+ const ing=db.ingredients.find(x=>x.id===r.ingredientId);return (Number(ing?.cost)||0)*q;
+}
+function expSuggestHtml(p,d){
+ const base=pricingBase({...p,recipe:d.recipe,type:d.info.type});const sg=priceSuggestions(base.cost);
+ if(!sg.length)return '<div class="meta">💡 Sugestão de preço indisponível: sem custo (adicione itens à ficha técnica ou registre uma entrada de estoque).</div>';
+ return `<div class="meta" style="margin-bottom:4px">💡 Sugestões de preço · custo ${money(base.cost)} (${base.source})</div><div style="display:flex;gap:6px;flex-wrap:wrap">${sg.map(x=>`<button type="button" class="btn" data-sug-price="${x.price}" title="${x.hint} · lucro ${money(x.profit)}" style="flex:1;min-width:110px;text-align:center"><b>${x.label}</b><br>${money(x.price)}<br><span class="meta">margem ${x.margin.toFixed(0)}%</span></button>`).join('')}</div>`;
+}
+function bindSugButtons(){
+ document.querySelectorAll('[data-sug-price]').forEach(e=>e.onclick=()=>{collectExpDraft();window.expDraft.info.price=Number(e.dataset.sugPrice)||0;render()});
+}
 function expMarginInfo(p,d){
  const base=pricingBase({...p,recipe:d.recipe,type:d.info.type});
  const cost=base.cost,price=Number(d.info.price)||0,profit=price-cost;
@@ -1449,6 +1462,8 @@ function updateExpMargin(){
   const p=db.products.find(x=>x.id===window.expandedProd);const d=window.expDraft;if(!p||!d)return;
   collectExpDraft();
   const a=document.getElementById('expMarginCell');if(a)a.innerHTML=expMarginHtml(p,d);
+  d.recipe.forEach((r,i)=>{const c=document.querySelector('[data-fx-cost="'+i+'"]');if(c)c.textContent=money(expItemCost(r))});
+  const sc=document.getElementById('expSugCell');if(sc){sc.innerHTML=expSuggestHtml(p,d);bindSugButtons()}
   const h=document.getElementById('expHeadInfo');if(h){const m=expMarginInfo(p,d);h.textContent=`custo total ${money(m.cost)} · preço ${money(m.price)} · lucro ${money(m.profit)} (${m.pct.toFixed(1)}%)`}
  }catch(e){}
 }
@@ -3414,7 +3429,7 @@ function renderProdExpandRow(p){
  const itemTipo=r=>r.kind==='pi'?'PI':(isInsumoIngredient(db.ingredients.find(x=>x.id===r.ingredientId))?'Insumo':'Matéria-prima');
  const itemUnit=r=>r.kind==='pi'?'un':(db.ingredients.find(x=>x.id===r.ingredientId)?.unit||'');
  const itemCost=r=>{const q=Number(r.qty)||0;if(r.kind==='pi'){const sub=db.products.find(x=>x.id===r.productId);return sub?productUnitCost(sub)*q:0}const ing=db.ingredients.find(x=>x.id===r.ingredientId);return (Number(ing?.cost)||0)*q};
- const fxRows=d.recipe.map((r,i)=>`<tr><td>${r.kind!=='pi'&&db.ingredients.some(x=>x.id===r.ingredientId)?`<a href="#" data-fx-edit="${r.ingredientId}" title="Editar esta matéria-prima (custo, unidade, estoque...)" style="color:inherit;text-decoration:underline dotted;cursor:pointer">${esc(itemName(r))} ✏️</a>`:esc(itemName(r))}</td><td>${itemTipo(r)}</td><td><input type="number" min="0" step="any" data-fx-qty="${i}" value="${Number(r.qty)||0}" style="width:70px"> ${esc(itemUnit(r))}</td><td style="text-align:right">${money(itemCost(r))}</td><td style="text-align:center"><button type="button" class="icon-btn" data-fx-del="${i}" title="Remover">🗑️</button></td></tr>`).join('');
+ const fxRows=d.recipe.map((r,i)=>`<tr><td>${r.kind!=='pi'&&db.ingredients.some(x=>x.id===r.ingredientId)?`<a href="#" data-fx-edit="${r.ingredientId}" title="Editar esta matéria-prima (custo, unidade, estoque...)" style="color:inherit;text-decoration:underline dotted;cursor:pointer">${esc(itemName(r))} ✏️</a>`:esc(itemName(r))}</td><td>${itemTipo(r)}</td><td><input type="number" min="0" step="any" data-fx-qty="${i}" value="${Number(r.qty)||0}" style="width:70px"> ${esc(itemUnit(r))}</td><td style="text-align:right" data-fx-cost="${i}">${money(itemCost(r))}</td><td style="text-align:center"><button type="button" class="icon-btn" data-fx-del="${i}" title="Remover">🗑️</button></td></tr>`).join('');
  const ingOpts=db.ingredients.filter(x=>x.active!==false).map(x=>`<option value="ing|${x.id}">${esc(x.name)}${isInsumoIngredient(x)?' (insumo)':''}</option>`).join('');
  const piOpts=db.products.filter(x=>x.type==='pi'&&x.id!==p.id).map(x=>`<option value="pi|${x.id}">${esc(x.name)} (PI)</option>`).join('');
  const cats=db.categories.map(c=>`<option value="${c.id}" ${c.id===d.info.cat?'selected':''}>${esc(c.name)}</option>`).join('');
@@ -3435,7 +3450,7 @@ function renderProdExpandRow(p){
      <tr><td>Categoria</td><td><select id="expCat">${cats}</select></td></tr>
      <tr><td>Preço de venda</td><td><input id="expPrice" inputmode="decimal" value="${moneyMaskFormat(d.info.price)}"></td></tr>
      <tr><td colspan="2" id="expMarginCell" style="font-size:13px">${expMarginHtml(p,d)}</td></tr>
-     <tr><td colspan="2">${(()=>{const base=pricingBase({...p,recipe:d.recipe,type:d.info.type});const sg=priceSuggestions(base.cost);if(!sg.length)return '<div class="meta">💡 Sugestão de preço indisponível: sem custo (adicione itens à ficha técnica ou registre uma entrada de estoque).</div>';return `<div class="meta" style="margin-bottom:4px">💡 Sugestões de preço · custo ${money(base.cost)} (${base.source})</div><div style="display:flex;gap:6px;flex-wrap:wrap">${sg.map(x=>`<button type="button" class="btn" data-sug-price="${x.price}" title="${x.hint} · lucro ${money(x.profit)}" style="flex:1;min-width:110px;text-align:center"><b>${x.label}</b><br>${money(x.price)}<br><span class="meta">margem ${x.margin.toFixed(0)}%</span></button>`).join('')}</div>`})()}</td></tr>
+     <tr><td colspan="2" id="expSugCell">${expSuggestHtml(p,d)}</td></tr>
      <tr><td>Tipo</td><td><select id="expType"><option value="pa" ${!isPI?'selected':''}>Produto final (PA)</option><option value="pi" ${isPI?'selected':''}>Produto intermediário (PI)</option></select></td></tr>
      ${hasR?'':`<tr><td>Estoque</td><td><input type="number" min="0" id="expStock" value="${d.info.stock}"></td></tr>`}
      <tr><td>Alerta de estoque baixo</td><td><input type="number" min="0" id="expLow" value="${d.info.lowStock||0}"></td></tr>
@@ -4349,7 +4364,8 @@ document.querySelectorAll('[data-fx-del]').forEach(e=>e.onclick=async()=>{
  if(!await uiConfirm('Remover este item da ficha técnica?'))return;
  window.expDraft.recipe.splice(Number(e.dataset.fxDel),1);render();
 });
-document.querySelectorAll('[data-sug-price]').forEach(e=>e.onclick=()=>{collectExpDraft();window.expDraft.info.price=Number(e.dataset.sugPrice)||0;render()});
+bindSugButtons();
+document.querySelectorAll('[data-fx-qty]').forEach(e=>e.addEventListener('input',updateExpMargin));
 document.querySelectorAll('[data-ex-save]').forEach(e=>e.onclick=()=>saveExpDraft());
 document.querySelectorAll('[data-ex-close]').forEach(e=>e.onclick=async()=>{if(expDirty()&&!await uiConfirm('Fechar sem salvar as alterações?'))return;window.expandedProd=null;window.expDraft=null;render()});
 document.getElementById('expPrice')?.addEventListener('input',moneyMaskOnInput);
