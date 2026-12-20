@@ -1433,6 +1433,25 @@ function pricingBase(p){
  return {cost:c>0?c+serv:0,source:'última entrada'};
 }
 // Três sugestões a partir da margem-alvo configurada: recomendado (alvo), equilibrado (alvo-10) e aceitável (alvo-20).
+function expMarginInfo(p,d){
+ const base=pricingBase({...p,recipe:d.recipe,type:d.info.type});
+ const cost=base.cost,price=Number(d.info.price)||0,profit=price-cost;
+ return {cost,price,profit,pct:price>0?profit/price*100:0,markup:cost>0?profit/cost*100:0,source:base.source};
+}
+function expMarginHtml(p,d){
+ const m=expMarginInfo(p,d);
+ if(!(m.cost>0))return '<span class="meta">Margem indisponível: produto sem custo.</span>';
+ const col=m.profit<0?'#c0392b':(m.pct<targetMarginPct()-20?'#d68910':'var(--ok)');
+ return `<b style="color:${col}">Margem ${m.pct.toFixed(1)}%</b> · lucro ${money(m.profit)} por unidade · markup ${m.markup.toFixed(0)}% <span class="meta">(custo ${money(m.cost)} · ${m.source})</span>`;
+}
+function updateExpMargin(){
+ try{
+  const p=db.products.find(x=>x.id===window.expandedProd);const d=window.expDraft;if(!p||!d)return;
+  collectExpDraft();
+  const a=document.getElementById('expMarginCell');if(a)a.innerHTML=expMarginHtml(p,d);
+  const h=document.getElementById('expHeadInfo');if(h){const m=expMarginInfo(p,d);h.textContent=`custo total ${money(m.cost)} · preço ${money(m.price)} · lucro ${money(m.profit)} (${m.pct.toFixed(1)}%)`}
+ }catch(e){}
+}
 function priceSuggestions(cost){
  if(!(cost>0))return [];
  const t=targetMarginPct();
@@ -3403,7 +3422,7 @@ function renderProdExpandRow(p){
  const flash=window.expFlash?`<span class="meta" style="color:var(--ok)">${esc(window.expFlash)}</span>`:'';
  window.expFlash='';
  return `<tr class="exp-row"><td colspan="6"><div class="exp-box">
-  <div class="exp-head"><b>${esc(d.info.name||p.name)}</b> <span class="meta">custo total ${money(fc.total)} · preço ${money(d.info.price)} · lucro ${money(fc.price-fc.total)} (${fc.price>0?((fc.price-fc.total)/fc.price*100).toFixed(1):'0.0'}%)</span></div>
+  <div class="exp-head"><b>${esc(d.info.name||p.name)}</b> <span class="meta" id="expHeadInfo">custo total ${money(expMarginInfo(p,d).cost)} · preço ${money(d.info.price)} · lucro ${money(expMarginInfo(p,d).profit)} (${expMarginInfo(p,d).pct.toFixed(1)}%)</span></div>
   <div class="exp-grid">
    <div class="exp-col"><h4>📋 Ficha técnica</h4>
     <table class="exp-table"><thead><tr><th>Item</th><th>Tipo</th><th>Qtd</th><th style="text-align:right">Custo</th><th></th></tr></thead><tbody>${fxRows||'<tr><td colspan="5" class="meta">Sem itens na ficha técnica.</td></tr>'}</tbody></table>
@@ -3415,6 +3434,7 @@ function renderProdExpandRow(p){
      <tr><td>Nome</td><td><input id="expName" value="${esc(d.info.name)}"></td></tr>
      <tr><td>Categoria</td><td><select id="expCat">${cats}</select></td></tr>
      <tr><td>Preço de venda</td><td><input id="expPrice" inputmode="decimal" value="${moneyMaskFormat(d.info.price)}"></td></tr>
+     <tr><td colspan="2" id="expMarginCell" style="font-size:13px">${expMarginHtml(p,d)}</td></tr>
      <tr><td colspan="2">${(()=>{const base=pricingBase({...p,recipe:d.recipe,type:d.info.type});const sg=priceSuggestions(base.cost);if(!sg.length)return '<div class="meta">💡 Sugestão de preço indisponível: sem custo (adicione itens à ficha técnica ou registre uma entrada de estoque).</div>';return `<div class="meta" style="margin-bottom:4px">💡 Sugestões de preço · custo ${money(base.cost)} (${base.source})</div><div style="display:flex;gap:6px;flex-wrap:wrap">${sg.map(x=>`<button type="button" class="btn" data-sug-price="${x.price}" title="${x.hint} · lucro ${money(x.profit)}" style="flex:1;min-width:110px;text-align:center"><b>${x.label}</b><br>${money(x.price)}<br><span class="meta">margem ${x.margin.toFixed(0)}%</span></button>`).join('')}</div>`})()}</td></tr>
      <tr><td>Tipo</td><td><select id="expType"><option value="pa" ${!isPI?'selected':''}>Produto final (PA)</option><option value="pi" ${isPI?'selected':''}>Produto intermediário (PI)</option></select></td></tr>
      ${hasR?'':`<tr><td>Estoque</td><td><input type="number" min="0" id="expStock" value="${d.info.stock}"></td></tr>`}
@@ -4332,6 +4352,7 @@ document.querySelectorAll('[data-sug-price]').forEach(e=>e.onclick=()=>{collectE
 document.querySelectorAll('[data-ex-save]').forEach(e=>e.onclick=()=>saveExpDraft());
 document.querySelectorAll('[data-ex-close]').forEach(e=>e.onclick=async()=>{if(expDirty()&&!await uiConfirm('Fechar sem salvar as alterações?'))return;window.expandedProd=null;window.expDraft=null;render()});
 document.getElementById('expPrice')?.addEventListener('input',moneyMaskOnInput);
+document.getElementById('expPrice')?.addEventListener('input',updateExpMargin);
 document.querySelectorAll('.exp-box input,.exp-box select,.exp-box textarea').forEach(e=>{if(e.id==='fxAddSel'||e.id==='fxAddQty')return;e.addEventListener('input',collectExpDraft);e.addEventListener('change',collectExpDraft)});
 document.getElementById('brandHome')?.addEventListener('click',()=>{tab='pedidos';window.adminOpsOpen=false;mobileAdminNavOpen=false;render()});
  document.getElementById('togglePDVCreate')?.addEventListener('click',()=>{window.pdvHideCreate=!window.pdvHideCreate;render()});
