@@ -1534,6 +1534,7 @@ function expItemCost(r){
  const ing=db.ingredients.find(x=>x.id===r.ingredientId);return (Number(ing?.cost)||0)*q;
 }
 function expSuggestHtml(p,d){
+ if(d.info.type==='pi')return '';
  const base=pricingBase({...p,recipe:d.recipe,type:d.info.type,exclCosts:d.excl});const sg=priceSuggestions(base.fixed,base.pct);
  if(!sg.length)return '<div class="meta">💡 Sugestão de preço indisponível: sem custo (adicione itens à ficha técnica ou registre uma entrada de estoque).</div>';
  return `<div class="meta" style="margin-bottom:4px">💡 Sugestões de preço · custo ${money(base.fixed)}${base.pct?` + ${base.pct}% do preço`:''} (${base.source})</div><div style="display:flex;gap:6px;flex-wrap:wrap">${sg.map(x=>`<button type="button" class="btn" data-sug-price="${x.price}" title="${x.hint} · lucro ${money(x.profit)}" style="flex:1;min-width:110px;text-align:center"><b>${x.label}</b><br>${money(x.price)}<br><span class="meta">margem ${x.margin.toFixed(0)}%</span></button>`).join('')}</div>`;
@@ -1549,6 +1550,7 @@ function expMarginInfo(p,d){
 }
 function expMarginHtml(p,d){
  const m=expMarginInfo(p,d);
+ if(d.info.type==='pi')return m.fixedOk?`<span class="meta">PI · custo por unidade <b>${money(m.cost)}</b> (entra no custo dos produtos que usam este PI)</span>`:'<span class="meta">PI sem custo ainda: adicione itens à ficha técnica.</span>';
  if(!m.fixedOk)return '<span class="meta">Margem indisponível: produto sem custo.</span>';
  const col=m.profit<0?'#c0392b':(m.pct<targetMarginPct()-20?'#d68910':'var(--ok)');
  return `<b style="color:${col}">Margem ${m.pct.toFixed(1)}%</b> · lucro ${money(m.profit)} por unidade · markup ${m.markup.toFixed(0)}% <span class="meta">(custo ${money(m.cost)} · ${m.source})</span>`;
@@ -2100,6 +2102,11 @@ function cartUpsellSuggestions(){
 function deliveryFee(){const d=window.checkoutDraft||{};return d.delivery==='entrega'?(db.neighborhoods.find(n=>n.id===d.neighborhood)?.fee||0):0}
 function paymentTotal(base,pid){const p=db.payments.find(x=>x.id===pid);return Math.max(0,base+(base*(p?.fee||0)/100)+Number(p?.feeFixed||0))}
 function render(){
+ let keepVals=null;
+ if(formErr){
+  const ov0=document.querySelector('#app .overlay.show');
+  if(ov0){keepVals={};ov0.querySelectorAll('input[id],select[id],textarea[id]').forEach(e=>{if(e.type==='file')return;keepVals[e.id]=(e.type==='checkbox'||e.type==='radio')?{c:e.checked}:{v:e.value}})}
+ }
  const active=document.activeElement;
  let focusInfo=null;
  if(active&&active.id&&(active.tagName==='INPUT'||active.tagName==='TEXTAREA'||active.tagName==='SELECT')){
@@ -2110,6 +2117,13 @@ function render(){
  document.getElementById('app').innerHTML=(route==='client'&&window.menuLoading)?'<div style="padding:60px 20px;text-align:center;color:var(--cream);font:16px sans-serif"><div class="loading-spinner"></div>Carregando cardápio…</div>':(route==='tracking'?renderTrackingPage():route==='client'?renderClient():renderAdmin());
  attach();
  updateSyncStatusUI();
+ if(keepVals){
+  const ov=document.querySelector('#app .overlay.show');
+  if(ov){
+   for(const kid in keepVals){const e=ov.querySelector('#'+CSS.escape(kid));if(!e)continue;const k=keepVals[kid];if('c' in k)e.checked=k.c;else if(e.tagName==='SELECT'){if([...e.options].some(o=>o.value===k.v))e.value=k.v}else e.value=k.v}
+   const er=ov.querySelector('.err');if(er){try{er.scrollIntoView({block:'center'})}catch(x){}}
+  }
+ }
  if(focusInfo){
   const el=document.getElementById(focusInfo.id);
   if(el){
@@ -2833,7 +2847,7 @@ function renderNewProductModal(){
  <div class="field"><label>Nome do produto</label><input autocomplete="off" id="npName" placeholder="Ex.: Cheeseburger Duplo"></div>
  <div class="field"><label>Categoria</label>${hasCats?`<div class="row" style="gap:8px"><select id="npCat" style="flex:1">${db.categories.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select><button type="button" class="btn" id="npNewCatToggle" style="white-space:nowrap">+ Novo</button></div><div id="npNewCatWrap" style="display:none;margin-top:8px"><input autocomplete="off" id="npNewCatName" placeholder="Nome da nova categoria"></div>`:`<input autocomplete="off" id="npNewCatName" placeholder="Nome da nova categoria"><p class="meta" style="margin-top:6px">Nenhuma categoria cadastrada ainda — digite acima para criar a primeira.</p>`}</div>
  <div class="field"><label>Classificação (opcional)</label><select id="npPackageType"><option value="">Nenhuma</option>${(db.packageTypes||[]).map(t=>`<option value="${t.id}">${esc(t.name)}</option>`).join('')}<option value="__new__">+ Cadastrar nova classificação</option></select><p class="meta" style="margin-top:6px">Use para agrupar e ordenar o cardápio do cliente por tipo (ex.: Lata, PET, Garrafa) — dentro da mesma categoria, os produtos aparecem agrupados por classificação e em ordem alfabética.</p></div>
- <div class="formgrid"><div class="field"><label>Custo (calculado automaticamente)</label><input autocomplete="off" id="npCost" type="text" value="R$ 0,00" disabled></div><div class="field"><label>Valor de venda</label><input autocomplete="off" id="npPrice" type="text" inputmode="decimal" placeholder="0,00"></div></div>
+ <div class="formgrid"><div class="field"><label>Custo (calculado automaticamente)</label><input autocomplete="off" id="npCost" type="text" value="R$ 0,00" disabled></div><div class="field"><label>Valor de venda <span class="meta">(opcional para PI)</span></label><input autocomplete="off" id="npPrice" type="text" inputmode="decimal" placeholder="0,00"></div></div>
  <p class="meta" style="margin-top:-6px;margin-bottom:11px">💰 O custo é calculado automaticamente pela média das últimas 3 entradas de fornecedor deste produto. Como ainda não há entradas registradas para ele, o custo começa em R$ 0,00 e será atualizado conforme você registrar entradas em Estoque › Entradas.</p>
  <div class="formgrid"><div class="field"><label>Preço antigo (opcional, para promoção)</label><input autocomplete="off" id="npOldPrice" type="text" inputmode="decimal" placeholder="0,00"></div><div class="field"><label>Estoque inicial</label><input autocomplete="off" id="npStock" type="number" min="0" value="0"></div></div>
  <div class="field"><label>Avisar quando o estoque ficar menor ou igual a (opcional)</label><input autocomplete="off" id="npLowStock" type="number" min="0" placeholder="Ex.: 5"></div>
@@ -3573,7 +3587,7 @@ async function toggleExpandProd(pid){
 function saveExpDraft(){
  collectExpDraft();
  const d=window.expDraft;const p=db.products.find(x=>x.id===window.expandedProd);if(!p||!d)return;
- if(!d.info.name.trim()||!(d.info.price>0)||!d.info.cat){uiAlert('Informe nome, categoria e preço válidos.');return}
+ if(!d.info.name.trim()||(d.info.type!=='pi'&&!(d.info.price>0))||!d.info.cat){uiAlert(d.info.type==='pi'?'Informe nome e categoria.':'Informe nome, categoria e preço válidos.');return}
  p.name=d.info.name.trim();p.cat=d.info.cat;p.price=d.info.price;p.type=d.info.type==='pi'?'pi':'pa';
  p.active=d.info.active;p.showStock=d.info.showStock;p.desc=(d.info.desc||'').trim();p.lowStockThreshold=d.info.lowStock>0?d.info.lowStock:null;
  p.recipe=d.recipe.map(r=>({...r,id:(r.id&&isUuidLike(r.id))?r.id:uuidLike()}));
@@ -4729,8 +4743,8 @@ document.querySelectorAll('[data-addon-minus]').forEach(e=>e.onclick=()=>{let ai
   let catEl=document.getElementById('npCat'),catId=null;
   if(newCatName){let c=findOrCreateCategoryByName(newCatName);catId=c?.id||null}
   else if(catEl)catId=catEl.value;
-  if(!name||!(price>0)||!catId){formErr='Preencha nome, categoria e preço.';render();return}
   let type=document.getElementById('npType')?.value==='pi'?'pi':'pa';
+  if(!name||!catId||(type!=='pi'&&!(price>0))){formErr=type==='pi'?'Preencha nome e categoria.':'Preencha nome, categoria e preço.';render();return}
   db.products.push({id:id('p'),cat:catId,name,price,oldPrice,stock,desc,type,active:document.getElementById('npActive')?.checked!==false,showStock:document.getElementById('npShowStock')?.checked||false,addons,packageType:document.getElementById('npPackageType')?.value||'',lowStockThreshold:Math.max(0,Number(document.getElementById('npLowStock')?.value||0))||null,photos:window.npPhotoDataList||[],photo:(window.npPhotoDataList||[])[0]||null});
   const newP=db.products[db.products.length-1];window.npPhotoDataList=null;formErr='';save();window.editingProduct=newP.id;window.epPhotoDataList=null;window.epTypeSelected=null;window.epIsNewDup=false;window.epSnapshot=JSON.parse(JSON.stringify(newP));overlay='editProduct';render()
  });
@@ -4814,7 +4828,7 @@ document.querySelectorAll('[data-addon-minus]').forEach(e=>e.onclick=()=>{let ai
  document.getElementById('epOldPrice')?.addEventListener('input',moneyMaskOnInput);
  document.getElementById('epNewCatToggle')?.addEventListener('click',()=>{const wrap=document.getElementById('epNewCatWrap');if(!wrap)return;const showing=wrap.style.display!=='none';wrap.style.display=showing?'none':'block';if(!showing)document.getElementById('epNewCatName')?.focus()});
  document.getElementById('epPackageType')?.addEventListener('change',e=>handlePackageTypeSelect(e.target));
- document.getElementById('saveEditProduct')?.addEventListener('click',()=>{let p=db.products.find(x=>x.id===window.editingProduct);if(!p)return;let name=epName.value.trim(),price=moneyMaskParse(epPrice.value),oldPrice=Math.max(0,moneyMaskParse(document.getElementById('epOldPrice')?.value)),stock=Math.max(0,Number(epStock.value||0));let newCatEl=document.getElementById('epNewCatName'),newCatName=newCatEl?newCatEl.value.trim():'';let catEl=document.getElementById('epCat'),catId=null;if(newCatName){let c=findOrCreateCategoryByName(newCatName);catId=c?.id||null}else if(catEl)catId=catEl.value;if(!name||!(price>0)||!catId){formErr='Informe nome, categoria e preço válidos.';render();return}p.name=name;p.cat=catId;p.price=price;p.oldPrice=oldPrice;p.type=document.getElementById('epType')?.value==='pi'?'pi':'pa';if(!productHasRecipe(p))p.stock=stock;p.desc=epDesc.value.trim();p.showStock=document.getElementById('epShowStock')?.checked||false;p.active=document.getElementById('epActive')?.checked||false;p.packageType=document.getElementById('epPackageType')?.value||'';p.lowStockThreshold=Math.max(0,Number(document.getElementById('epLowStock')?.value||0))||null;p.addons=[...document.querySelectorAll('[data-editaddon]:checked')].map(x=>{let aid=x.dataset.editaddon,a=db.addons.find(y=>y.id===aid),el=document.getElementById('editAddonMax_'+aid),mx=Math.max(1,Math.min(a?a.max:1,Number(el?.textContent||1)));return {id:aid,max:mx}});if(window.epPhotoDataList&&window.epPhotoDataList.length){p.photos=[...(p.photos||[]),...window.epPhotoDataList];p.photo=p.photos[0]||null}window.epPhotoDataList=null;window.epSnapshot=null;window.epIsNewDup=false;formErr='';overlay=null;window.editingProduct=null;save();render()});
+ document.getElementById('saveEditProduct')?.addEventListener('click',()=>{let p=db.products.find(x=>x.id===window.editingProduct);if(!p)return;let name=epName.value.trim(),price=moneyMaskParse(epPrice.value),oldPrice=Math.max(0,moneyMaskParse(document.getElementById('epOldPrice')?.value)),stock=Math.max(0,Number(epStock.value||0));let newCatEl=document.getElementById('epNewCatName'),newCatName=newCatEl?newCatEl.value.trim():'';let catEl=document.getElementById('epCat'),catId=null;if(newCatName){let c=findOrCreateCategoryByName(newCatName);catId=c?.id||null}else if(catEl)catId=catEl.value;const isPiEdit=document.getElementById('epType')?.value==='pi';if(!name||(!isPiEdit&&!(price>0))||!catId){formErr='Informe nome, categoria e preço válidos.';render();return}p.name=name;p.cat=catId;p.price=price;p.oldPrice=oldPrice;p.type=document.getElementById('epType')?.value==='pi'?'pi':'pa';if(!productHasRecipe(p))p.stock=stock;p.desc=epDesc.value.trim();p.showStock=document.getElementById('epShowStock')?.checked||false;p.active=document.getElementById('epActive')?.checked||false;p.packageType=document.getElementById('epPackageType')?.value||'';p.lowStockThreshold=Math.max(0,Number(document.getElementById('epLowStock')?.value||0))||null;p.addons=[...document.querySelectorAll('[data-editaddon]:checked')].map(x=>{let aid=x.dataset.editaddon,a=db.addons.find(y=>y.id===aid),el=document.getElementById('editAddonMax_'+aid),mx=Math.max(1,Math.min(a?a.max:1,Number(el?.textContent||1)));return {id:aid,max:mx}});if(window.epPhotoDataList&&window.epPhotoDataList.length){p.photos=[...(p.photos||[]),...window.epPhotoDataList];p.photo=p.photos[0]||null}window.epPhotoDataList=null;window.epSnapshot=null;window.epIsNewDup=false;formErr='';overlay=null;window.editingProduct=null;save();render()});
  bindFichaLive();
 syncFloatingSave();
 document.getElementById('goDespesas')?.addEventListener('click',async ()=>{if(!await uiConfirm('Sair desta ficha? Alterações não salvas serão perdidas.'))return;overlay=null;tab='cadastro';window.cadastroView='despesas';window.navOpen=window.navOpen||{};window.navOpen.cadastro=true;formErr='';render()});
