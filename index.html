@@ -1263,7 +1263,8 @@ let __realtimeReloadTimer=null;
 function __scheduleRealtimeReload(){
  if(window.__syncingNow)return; // é o nosso próprio salvamento voltando pelo tempo real — os dados locais já são os mais recentes, recarregar aqui reverteria a própria edição
  clearTimeout(__realtimeReloadTimer);
- __realtimeReloadTimer=setTimeout(async()=>{
+ __realtimeReloadTimer=setTimeout(async function runReload(){
+  if(window.__syncStatus==='pending'||window.__syncStatus==='syncing'){__realtimeReloadTimer=setTimeout(runReload,1500);return}
   if(window.__syncingNow)return;
   await loadMenuFromSupabase();
   if(window.supabaseMenuLoaded){normalize();__seedSyncSnapshot();render()}
@@ -4307,6 +4308,7 @@ document.querySelectorAll('[data-fx-del]').forEach(e=>e.onclick=async()=>{
 document.querySelectorAll('[data-ex-save]').forEach(e=>e.onclick=()=>saveExpDraft());
 document.querySelectorAll('[data-ex-close]').forEach(e=>e.onclick=async()=>{if(expDirty()&&!await uiConfirm('Fechar sem salvar as alterações?'))return;window.expandedProd=null;window.expDraft=null;render()});
 document.getElementById('expPrice')?.addEventListener('input',moneyMaskOnInput);
+document.querySelectorAll('.exp-box input,.exp-box select,.exp-box textarea').forEach(e=>{if(e.id==='fxAddSel'||e.id==='fxAddQty')return;e.addEventListener('input',collectExpDraft);e.addEventListener('change',collectExpDraft)});
 document.getElementById('brandHome')?.addEventListener('click',()=>{tab='pedidos';window.adminOpsOpen=false;mobileAdminNavOpen=false;render()});
  document.getElementById('togglePDVCreate')?.addEventListener('click',()=>{window.pdvHideCreate=!window.pdvHideCreate;render()});
  document.getElementById('ordersFilterStatus')?.addEventListener('change',e=>{window.pdvOrderFilter=window.pdvOrderFilter||{status:'ativos',search:''};window.pdvOrderFilter.status=e.target.value;window.ordersPage=1;render()});
