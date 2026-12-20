@@ -330,6 +330,9 @@ td.neg{color:var(--red);font-weight:700}
 .admin .actions-btn{background:#1f1f24!important;color:#fff!important;border:0!important;border-radius:10px!important}
 .admin .actions-btn:hover{filter:brightness(1.2)}
 .admin .exp-row td{background:#faf8f5;padding:0}
+.admin tr.prod-row{cursor:pointer}
+.admin tr.prod-row:hover td{background:#fbf7f1}
+.admin .exp-caret{color:#e8531c;font-size:11px}
 .admin .exp-box{padding:14px 16px;border-top:1px dashed #e0d8cc;border-bottom:1px solid #ebe5dc}
 .admin .exp-head{margin-bottom:10px;display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
 .admin .exp-grid{display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:14px}
@@ -3404,6 +3407,12 @@ function renderProdExpandRow(p){
   <div class="exp-foot"><span>${flash}</span><span><button type="button" class="ghost" data-ex-close>Fechar</button> <button type="button" class="primary" data-ex-save>💾 Salvar alterações</button></span></div>
  </div></td></tr>`;
 }
+async function toggleExpandProd(pid){
+ if(window.expandedProd===pid){if(expDirty()&&!await uiConfirm('Fechar sem salvar as alterações?'))return;window.expandedProd=null;window.expDraft=null;render();return}
+ if(window.expandedProd&&expDirty()&&!await uiConfirm('Descartar as alterações não salvas deste produto?'))return;
+ const p=db.products.find(x=>x.id===pid);if(!p)return;
+ window.expandedProd=pid;window.expDraft=cloneProdDraft(p);window.expFlash='';render();
+}
 function saveExpDraft(){
  collectExpDraft();
  const d=window.expDraft;const p=db.products.find(x=>x.id===window.expandedProd);if(!p||!d)return;
@@ -3420,8 +3429,8 @@ function saveExpDraft(){
 }
 function renderStockProdRow(p,unlocked,priceUnlocked){
  const st=getProductStock(p),hasR=productHasRecipe(p),alertLevel=stockAlertLevel(st,p.lowStockThreshold);
- return `<tr>
- <td><button type="button" class="stock-prod-name" data-expandprod="${p.id}" title="Expandir ficha, informações e adicionais">${esc(p.name)} ${window.expandedProd===p.id?'▴':'▾'}</button> <button type="button" class="icon-btn" data-editprod="${p.id}" title="Abrir janela de edição" onclick="event.stopPropagation()">✏️</button>${hasR?` <span class="tag">📋 ficha técnica</span> <button type="button" class="icon-btn" data-viewcomposition="${p.id}" onclick="event.stopPropagation()" title="Ver composição completa">📋</button>`:''}${p.type==='pi'?' <span class="tag">PI</span>':''}</td>
+ return `<tr class="prod-row" data-expandrow="${p.id}">
+ <td><span class="stock-prod-name">${esc(p.name)} <span class="exp-caret">${window.expandedProd===p.id?'▴':'▾'}</span></span> <button type="button" class="icon-btn" data-editprod="${p.id}" title="Abrir janela de edição" onclick="event.stopPropagation()">✏️</button>${hasR?` <span class="tag">📋 ficha técnica</span> <button type="button" class="icon-btn" data-viewcomposition="${p.id}" onclick="event.stopPropagation()" title="Ver composição completa">📋</button>`:''}${p.type==='pi'?' <span class="tag">PI</span>':''}</td>
  <td>${priceUnlocked?`<input autocomplete="off" data-editprice="${p.id}" type="text" inputmode="decimal" value="${moneyMaskFormat(p.price)}" style="width:80px;text-align:right;background:var(--bg);color:var(--cream);border:1px solid var(--line);border-radius:6px;padding:5px 6px">`:`<span class="price">${money(p.price)}</span>`}</td>
  <td>${unlocked&&!hasR?`<input autocomplete="off" data-editstock="product|${p.id}" type="number" min="0" value="${st}" style="width:70px;text-align:right;background:var(--bg);color:var(--cream);border:1px solid var(--line);border-radius:6px;padding:5px 6px">`:`<span class="${st?'':'sold'}" title="${alertLevel==='low'?'Estoque baixo':''}">${alertLevel==='low'?'⚠️ ':''}${st}</span>`}</td>
  <td style="text-align:center"><button type="button" class="toggle-btn ${p.active?'active':''}" data-togglestockprod="${p.id}" onclick="event.stopPropagation()" title="Ativar ou desativar este produto"></button></td>
@@ -4281,13 +4290,7 @@ function attach(){
  document.getElementById('menuToggle')?.addEventListener('click',()=>{const nowOpen=window.adminOpsOpen!==true;window.adminOpsOpen=nowOpen;mobileAdminNavOpen=nowOpen;render()});
 document.getElementById('railToggle')?.addEventListener('click',()=>{window.adminMenuRail=!window.adminMenuRail;render()});
 wrapNavLabels();
-document.querySelectorAll('[data-expandprod]').forEach(e=>e.onclick=async()=>{
- const pid=e.dataset.expandprod;
- if(window.expandedProd===pid){if(expDirty()&&!await uiConfirm('Fechar sem salvar as alterações?'))return;window.expandedProd=null;window.expDraft=null;render();return}
- if(window.expandedProd&&expDirty()&&!await uiConfirm('Descartar as alterações não salvas deste produto?'))return;
- const p=db.products.find(x=>x.id===pid);if(!p)return;
- window.expandedProd=pid;window.expDraft=cloneProdDraft(p);window.expFlash='';render();
-});
+document.querySelectorAll('tr[data-expandrow]').forEach(tr=>tr.addEventListener('click',ev=>{if(ev.target.closest('button,input,select,textarea,label,a'))return;toggleExpandProd(tr.dataset.expandrow)}));
 document.querySelectorAll('[data-fx-add]').forEach(e=>e.onclick=()=>{
  collectExpDraft();
  const v=document.getElementById('fxAddSel')?.value||'';const q=Math.max(0,Number(document.getElementById('fxAddQty')?.value)||0);
