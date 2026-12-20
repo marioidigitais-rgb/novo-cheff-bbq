@@ -605,10 +605,12 @@ async function loadMenuFromSupabase(){
    // Busca a receita de cada produto à parte: se a tabela
    // "product_recipe_items" ainda não estiver com as colunas certas, essa
    // consulta falha sozinha sem apagar a receita que já está aqui.
-   const recR=await sb.from('product_recipe_items').select('id,product_id,kind,ingredient_id,component_product_id,qty');
+   const localUnit={};db.products.forEach(pp=>(pp.recipe||[]).forEach(rr=>{if(rr.unit)localUnit[rr.id]=rr.unit}));
+   let recR=await sb.from('product_recipe_items').select('id,product_id,kind,ingredient_id,component_product_id,qty,unit');
+   if(recR.error)recR=await sb.from('product_recipe_items').select('id,product_id,kind,ingredient_id,component_product_id,qty');
    if(!recR.error&&recR.data&&recR.data.length){
     const byProduct={};
-    recR.data.forEach(r=>{(byProduct[r.product_id]=byProduct[r.product_id]||[]).push({id:r.id,kind:r.kind==='pi'?'pi':'materia',ingredientId:r.kind==='pi'?undefined:r.ingredient_id,productId:r.kind==='pi'?r.component_product_id:undefined,qty:Number(r.qty)||0})});
+    recR.data.forEach(r=>{(byProduct[r.product_id]=byProduct[r.product_id]||[]).push({id:r.id,kind:r.kind==='pi'?'pi':'materia',ingredientId:r.kind==='pi'?undefined:r.ingredient_id,productId:r.kind==='pi'?r.component_product_id:undefined,qty:Number(r.qty)||0,...((r.kind!=='pi'&&(r.unit||localUnit[r.id]))?{unit:r.unit||localUnit[r.id]}:{})})});
     db.products.forEach(p=>{if(byProduct[p.id])p.recipe=byProduct[p.id]});
    }
   }catch(e){}
@@ -795,7 +797,7 @@ function __seedSyncSnapshot(){
  __snapCommit('packageTypes',db.packageTypes||[]);
  __snapCommit('ingredients',db.ingredients);
  __snapCommit('coupons',db.coupons||[]);
- __snapCommit('recipeItems',(()=>{const rows=[];db.products.forEach(p=>{(p.recipe||[]).forEach(r=>{rows.push({id:r.id,product_id:p.id,kind:r.kind==='pi'?'pi':'materia',ingredient_id:r.kind==='pi'?null:(r.ingredientId||null),component_product_id:r.kind==='pi'?(r.productId||null):null,qty:Number(r.qty)||0})})});return rows})());
+ __snapCommit('recipeItems',(()=>{const rows=[];db.products.forEach(p=>{(p.recipe||[]).forEach(r=>{rows.push({id:r.id,product_id:p.id,kind:r.kind==='pi'?'pi':'materia',ingredient_id:r.kind==='pi'?null:(r.ingredientId||null),component_product_id:r.kind==='pi'?(r.productId||null):null,qty:Number(r.qty)||0,unit:(r.kind!=='pi'&&r.unit)||null})})});return rows})());
  __snapCommit('addons',db.addons);
  __snapCommit('neighborhoods',db.neighborhoods);
  __snapCommit('payments',db.payments);
@@ -1011,11 +1013,17 @@ async function syncCustomersToSupabase(){
 async function syncProductRecipesToSupabase(){
  const rows=[];
  db.products.forEach(p=>{(p.recipe||[]).forEach(r=>{
-  rows.push({id:r.id,product_id:p.id,kind:r.kind==='pi'?'pi':'materia',ingredient_id:r.kind==='pi'?null:(r.ingredientId||null),component_product_id:r.kind==='pi'?(r.productId||null):null,qty:Number(r.qty)||0});
+  rows.push({id:r.id,product_id:p.id,kind:r.kind==='pi'?'pi':'materia',ingredient_id:r.kind==='pi'?null:(r.ingredientId||null),component_product_id:r.kind==='pi'?(r.productId||null):null,qty:Number(r.qty)||0,unit:(r.kind!=='pi'&&r.unit)||null});
  })});
  if(__snapEquals('recipeItems',rows))return;
  try{
-  await __upsertAndPrune('product_recipe_items',rows);
+  try{
+   await __upsertAndPrune('product_recipe_items',rows);
+  }catch(eu){
+   // Coluna "unit" ainda não existe no Supabase: envia sem ela (a unidade continua salva neste aparelho).
+   if(rows.some(x=>x.unit))console.warn('A coluna "unit" não existe em product_recipe_items no Supabase: rode o SQL de conversão de unidades.');
+   await __upsertAndPrune('product_recipe_items',rows.map(({unit,...x})=>x));
+  }
   __snapCommit('recipeItems',rows);
  }catch(e){
   // A tabela "product_recipe_items" pode não existir ainda, ou as colunas
@@ -1371,6 +1379,33 @@ function piOptionAllowed(hostId,candidateId){
  if(!candidateId||candidateId===hostId)return false;
  return !productRecipeIncludesPi(candidateId,hostId);
 }
+const UNIT_FAMILY={kg:['m',1000],g:['m',1],l:['v',1000],ml:['v',1]};
+function unitKey(u){return String(u||'').trim().toLowerCase()}
+// Fator para converter uma quantidade em `from` para `to` (kg↔g, L↔ml). Unidades sem conversão (UN etc.) ou incompatíveis: 1.
+function unitFactor(from,to){const a=UNIT_FAMILY[unitKey(from)],b=UNIT_FAMILY[unitKey(to)];if(!a||!b||a[0]!==b[0])return 1;return a[1]/b[1]}
+function recipeUnitChoices(ingUnit){const m={kg:'g',g:'kg',l:'ml',ml:'L'};const o=m[unitKey(ingUnit)];return o?[ingUnit,o]:[ingUnit]}
+// Quantidade do item da ficha convertida para a unidade da matéria-prima (a do custo e do estoque).
+function recipeQtyBase(r){
+ const q=Number(r&&r.qty)||0;
+ if(!r||r.kind==='pi')return q;
+ const ing=db.ingredients.find(i=>i.id===r.ingredientId);
+ if(!ing)return q;
+ return q*unitFactor(r.unit||ing.unit,ing.unit);
+}
+function recipeUnitLabel(r){
+ if(!r)return '';
+ if(r.kind==='pi')return 'un';
+ const ing=db.ingredients.find(i=>i.id===r.ingredientId);
+ return r.unit||(ing?ing.unit:'');
+}
+function expUnitSelect(r,i){
+ if(r.kind==='pi')return 'UN';
+ const ing=db.ingredients.find(x=>x.id===r.ingredientId);if(!ing)return '';
+ const ch=recipeUnitChoices(ing.unit);
+ if(ch.length<2)return esc(ing.unit||'');
+ const cur=r.unit||ing.unit;
+ return `<select data-fx-unit="${i}" title="Unidade usada na ficha (o custo é convertido automaticamente)" style="width:62px">${ch.map(u=>`<option value="${esc(u)}" ${u===cur?'selected':''}>${esc(u)}</option>`).join('')}</select>`;
+}
 function recipeItemInfo(r){
  if(r&&r.kind==='pi'){
   const sub=db.products.find(x=>x.id===r.productId);
@@ -1384,7 +1419,7 @@ function productUnitCost(p){
   if(!p)return 0;
   if(productHasRecipe(p)){
    return p.recipe.reduce((total,r)=>{
-    const qty=Number(r.qty)||0;
+    const qty=recipeQtyBase(r);
     if(r.kind==='pi'){
      const sub=db.products.find(x=>x.id===r.productId);
      return total+(sub?productUnitCost(sub)*qty:0);
@@ -1407,7 +1442,7 @@ function fichaCostBreakdown(p){
  let materias=0,insumos=0,pis=0;
  if(productHasRecipe(p)){
   for(const r of p.recipe){
-   const qty=Number(r.qty)||0;
+   const qty=recipeQtyBase(r);
    if(r.kind==='pi'){const sub=db.products.find(x=>x.id===r.productId);pis+=sub?productUnitCost(sub)*qty:0;continue}
    const ing=db.ingredients.find(i=>i.id===r.ingredientId);
    const c=ing?(Number(ing.cost)||0)*qty:0;
@@ -1434,7 +1469,7 @@ function pricingBase(p){
 }
 // Três sugestões a partir da margem-alvo configurada: recomendado (alvo), equilibrado (alvo-10) e aceitável (alvo-20).
 function expItemCost(r){
- const q=Number(r.qty)||0;
+ const q=recipeQtyBase(r);
  if(r.kind==='pi'){const sub=db.products.find(x=>x.id===r.productId);return sub?productUnitCost(sub)*q:0}
  const ing=db.ingredients.find(x=>x.id===r.ingredientId);return (Number(ing?.cost)||0)*q;
 }
@@ -1593,7 +1628,7 @@ function getProductStock(p){
   if(!productHasRecipe(p))return Math.max(0,Number(p.stock)||0);
   let min=Infinity;
   for(const r of p.recipe){
-   const qty=Number(r.qty)||0;
+   const qty=recipeQtyBase(r);
    if(qty<=0)return 0;
    if(r.kind==='pi'){
     const sub=db.products.find(x=>x.id===r.productId);
@@ -1618,7 +1653,7 @@ function consumeProductStock(p,qty,meta){
  const now=new Date().toISOString();
  if(productHasRecipe(p)){
   p.recipe.forEach(r=>{
-   const usedQty=(Number(r.qty)||0)*qty;
+   const usedQty=recipeQtyBase(r)*qty;
    if(r.kind==='pi'){
     const sub=db.products.find(x=>x.id===r.productId);if(!sub)return;
     consumeProductStock(sub,usedQty,meta);
@@ -1642,7 +1677,7 @@ function restoreProductStock(p,qty,meta){
  const now=new Date().toISOString();
  if(productHasRecipe(p)){
   p.recipe.forEach(r=>{
-   const restoredQty=(Number(r.qty)||0)*qty;
+   const restoredQty=recipeQtyBase(r)*qty;
    if(r.kind==='pi'){
     const sub=db.products.find(x=>x.id===r.productId);if(!sub)return;
     restoreProductStock(sub,restoredQty,meta);
@@ -1666,7 +1701,7 @@ function registerPerda(itemType,itemId,qty,motivo,note){
   const p=db.products.find(x=>x.id===itemId);if(!p)return false;
   if(productHasRecipe(p)){
    p.recipe.forEach(r=>{
-    const usedQty=(Number(r.qty)||0)*qty;
+    const usedQty=recipeQtyBase(r)*qty;
     if(r.kind==='pi'){
      const sub=db.products.find(x=>x.id===r.productId);if(sub)registerPerda('produto',sub.id,usedQty,motivo,note);
      return;
@@ -1788,7 +1823,7 @@ function save(){
  scheduleSupabaseSync();
 }
 async function load(){try{db=JSON.parse(localStorage.getItem(KEY))||structuredClone(DEFAULT)}catch(e){db=structuredClone(DEFAULT)}normalize();window.lastSeenOrderCount=db.orders.length;window.menuLoading=(route==='client');render();await loadMenuFromSupabase();normalize();if(window.supabaseMenuLoaded)__seedSyncSnapshot();window.menuLoading=false;render();startSupabaseRealtime()}
-function normalize(){db.settings??=structuredClone(DEFAULT.settings);db.settings.storeName='Novo Cheff BBQ';db.settings.print??={font:'14px monospace',paper:'80mm',order:'produto,adicionais,cliente,endereco,pagamento,total',estimatedTime:'30 a 45 minutos'};db.settings.print.estimatedTime??='30 a 45 minutos';db.settings.messages??=structuredClone(DEFAULT.settings.messages);db.settings.messages.saudacao??=DEFAULT.settings.messages.saudacao;db.settings.messages.retirada??=DEFAULT.settings.messages.retirada;db.settings.messages.entrega??=DEFAULT.settings.messages.entrega;db.settings.messages.mesa??=DEFAULT.settings.messages.mesa;db.settings.messages.encerramento??=DEFAULT.settings.messages.encerramento;db.settings.messages.cancelamento??=DEFAULT.settings.messages.cancelamento;db.settings.messages.fechado??=DEFAULT.settings.messages.fechado;db.settings.loyalty??={active:false,every:10,creditValue:20};db.categories??=structuredClone(DEFAULT.categories);db.categories.forEach(c=>{c.active=c.active!==false;c.upsell=!!c.upsell});db.products??=[];db.packageTypes??=[];db.addons??=[];db.neighborhoods??=[];db.neighborhoods.forEach(n=>{n.municipio=n.municipio||'';n.active=n.active!==false});db.payments??=structuredClone(DEFAULT.payments);db.hours??=structuredClone(DEFAULT.hours);db.tables??=[];db.riders??=[];db.riders.forEach(r=>{r.active=r.active!==false;r.createdAt=r.createdAt||new Date().toISOString();r.dailyRate=Number(r.dailyRate)||0});db.employees??=[];db.employees.forEach(e=>{e.active=e.active!==false;e.createdAt=e.createdAt||new Date().toISOString();e.dailyRate=Number(e.dailyRate)||0;e.role=e.role||'';e.phone=e.phone||''});db.orders??=[];db.ingredients??=[];db.materiaSections??=[{id:uuidLike(),name:'Embalagens'},{id:uuidLike(),name:'Hortifruti'},{id:uuidLike(),name:'Molhos'},{id:uuidLike(),name:'Carnes'}];db.cash??={open:false,initial:0,movements:[]};db.cash.initialMethod=db.cash.initialMethod||'cash';db.cashClosings??=[];db.expenses??=[];db.expenses.forEach(e=>{e.active??=true;e.monthlyValue=Number(e.monthlyValue)||0});db.customers??=[];db.suppliers??=[];db.suppliers.forEach(s=>{s.desc=s.desc||'';s.cnpj=s.cnpj||'';s.phone=s.phone||'';s.ie=s.ie||'';s.street=s.street||'';s.number=s.number||'';s.neighborhood=s.neighborhood||'';s.cep=s.cep||''});db.stockMovements??=[];db.materiaMovements??=[];db.addons.forEach(a=>{a.min??=0;a.max??=1});db.products.forEach(p=>{p.addons=(p.addons||[]).map(x=>typeof x==='string'?{id:x,max:db.addons.find(y=>y.id===x)?.max||1}:x).filter(x=>x&&x.id&&db.addons.some(a=>a.id===x.id));p.showStock??=false;p.oldPrice=Number(p.oldPrice)||0;p.photos=(p.photos&&p.photos.length)?p.photos:(p.photo?[p.photo]:[]);p.photo=p.photos[0]||null;p.type=p.type==='pi'?'pi':'pa';p.packageType=p.packageType||'';p.recipe=(p.recipe||[]).map(r=>r&&r.kind==='pi'?{id:r.id&&isUuidLike(r.id)?r.id:uuidLike(),kind:'pi',productId:r.productId,qty:Number(r.qty)||0}:{id:r&&r.id&&isUuidLike(r.id)?r.id:uuidLike(),kind:'materia',ingredientId:r.ingredientId,qty:Number(r&&r.qty)||0})});db.ingredients.forEach(m=>{m.stock=Number(m.stock)||0;m.cost=Number(m.cost)||0;m.active??=true;m.section=m.section||'';m.purchaseUnitLabel=m.purchaseUnitLabel||'';m.purchaseUnitQty=Number(m.purchaseUnitQty)||0;m.expiryDate=m.expiryDate||''});db.ingredients.forEach(m=>{if(!isUuidLike(m.id)){const oldId=m.id,newId=uuidLike();m.id=newId;db.products.forEach(p=>{(p.recipe||[]).forEach(r=>{if(r.kind!=='pi'&&r.ingredientId===oldId)r.ingredientId=newId})})}});db.packageTypes.forEach(t=>{if(!isUuidLike(t.id)){const oldId=t.id,newId=uuidLike();t.id=newId;db.products.forEach(p=>{if(p.packageType===oldId)p.packageType=newId})}});db.payments.forEach(p=>{p.showClient??=true;p.fee=Number(p.fee)||0;p.feeFixed=Number(p.feeFixed)||0});db.coupons??=[];db.coupons.forEach(c=>{c.code=String(c.code||'').toUpperCase();c.type=c.type==='fixed'?'fixed':'percent';c.value=Number(c.value)||0;c.active??=true;c.usedCount=Number(c.usedCount)||0;c.maxUses=c.maxUses?Number(c.maxUses):null});db.hourExceptions??=[];
+function normalize(){db.settings??=structuredClone(DEFAULT.settings);db.settings.storeName='Novo Cheff BBQ';db.settings.print??={font:'14px monospace',paper:'80mm',order:'produto,adicionais,cliente,endereco,pagamento,total',estimatedTime:'30 a 45 minutos'};db.settings.print.estimatedTime??='30 a 45 minutos';db.settings.messages??=structuredClone(DEFAULT.settings.messages);db.settings.messages.saudacao??=DEFAULT.settings.messages.saudacao;db.settings.messages.retirada??=DEFAULT.settings.messages.retirada;db.settings.messages.entrega??=DEFAULT.settings.messages.entrega;db.settings.messages.mesa??=DEFAULT.settings.messages.mesa;db.settings.messages.encerramento??=DEFAULT.settings.messages.encerramento;db.settings.messages.cancelamento??=DEFAULT.settings.messages.cancelamento;db.settings.messages.fechado??=DEFAULT.settings.messages.fechado;db.settings.loyalty??={active:false,every:10,creditValue:20};db.categories??=structuredClone(DEFAULT.categories);db.categories.forEach(c=>{c.active=c.active!==false;c.upsell=!!c.upsell});db.products??=[];db.packageTypes??=[];db.addons??=[];db.neighborhoods??=[];db.neighborhoods.forEach(n=>{n.municipio=n.municipio||'';n.active=n.active!==false});db.payments??=structuredClone(DEFAULT.payments);db.hours??=structuredClone(DEFAULT.hours);db.tables??=[];db.riders??=[];db.riders.forEach(r=>{r.active=r.active!==false;r.createdAt=r.createdAt||new Date().toISOString();r.dailyRate=Number(r.dailyRate)||0});db.employees??=[];db.employees.forEach(e=>{e.active=e.active!==false;e.createdAt=e.createdAt||new Date().toISOString();e.dailyRate=Number(e.dailyRate)||0;e.role=e.role||'';e.phone=e.phone||''});db.orders??=[];db.ingredients??=[];db.materiaSections??=[{id:uuidLike(),name:'Embalagens'},{id:uuidLike(),name:'Hortifruti'},{id:uuidLike(),name:'Molhos'},{id:uuidLike(),name:'Carnes'}];db.cash??={open:false,initial:0,movements:[]};db.cash.initialMethod=db.cash.initialMethod||'cash';db.cashClosings??=[];db.expenses??=[];db.expenses.forEach(e=>{e.active??=true;e.monthlyValue=Number(e.monthlyValue)||0});db.customers??=[];db.suppliers??=[];db.suppliers.forEach(s=>{s.desc=s.desc||'';s.cnpj=s.cnpj||'';s.phone=s.phone||'';s.ie=s.ie||'';s.street=s.street||'';s.number=s.number||'';s.neighborhood=s.neighborhood||'';s.cep=s.cep||''});db.stockMovements??=[];db.materiaMovements??=[];db.addons.forEach(a=>{a.min??=0;a.max??=1});db.products.forEach(p=>{p.addons=(p.addons||[]).map(x=>typeof x==='string'?{id:x,max:db.addons.find(y=>y.id===x)?.max||1}:x).filter(x=>x&&x.id&&db.addons.some(a=>a.id===x.id));p.showStock??=false;p.oldPrice=Number(p.oldPrice)||0;p.photos=(p.photos&&p.photos.length)?p.photos:(p.photo?[p.photo]:[]);p.photo=p.photos[0]||null;p.type=p.type==='pi'?'pi':'pa';p.packageType=p.packageType||'';p.recipe=(p.recipe||[]).map(r=>r&&r.kind==='pi'?{id:r.id&&isUuidLike(r.id)?r.id:uuidLike(),kind:'pi',productId:r.productId,qty:Number(r.qty)||0}:{id:r&&r.id&&isUuidLike(r.id)?r.id:uuidLike(),kind:'materia',ingredientId:r.ingredientId,qty:Number(r&&r.qty)||0,...(r&&r.unit?{unit:String(r.unit)}:{})})});db.ingredients.forEach(m=>{m.stock=Number(m.stock)||0;m.cost=Number(m.cost)||0;m.active??=true;m.section=m.section||'';m.purchaseUnitLabel=m.purchaseUnitLabel||'';m.purchaseUnitQty=Number(m.purchaseUnitQty)||0;m.expiryDate=m.expiryDate||''});db.ingredients.forEach(m=>{if(!isUuidLike(m.id)){const oldId=m.id,newId=uuidLike();m.id=newId;db.products.forEach(p=>{(p.recipe||[]).forEach(r=>{if(r.kind!=='pi'&&r.ingredientId===oldId)r.ingredientId=newId})})}});db.packageTypes.forEach(t=>{if(!isUuidLike(t.id)){const oldId=t.id,newId=uuidLike();t.id=newId;db.products.forEach(p=>{if(p.packageType===oldId)p.packageType=newId})}});db.payments.forEach(p=>{p.showClient??=true;p.fee=Number(p.fee)||0;p.feeFixed=Number(p.feeFixed)||0});db.coupons??=[];db.coupons.forEach(c=>{c.code=String(c.code||'').toUpperCase();c.type=c.type==='fixed'?'fixed':'percent';c.value=Number(c.value)||0;c.active??=true;c.usedCount=Number(c.usedCount)||0;c.maxUses=c.maxUses?Number(c.maxUses):null});db.hourExceptions??=[];
  db.customerSeq??=0;
  db.customers.forEach(c=>{
   c.addresses??=[];
@@ -2770,7 +2805,7 @@ function renderEditProductModal(){
  </div>
  ${curType!=='pi'?`<div class="cardbox" style="margin-top:14px"><h3>➕ Adicionais</h3><div class="field"><label>Adicionais disponíveis neste produto</label>${db.addons.length?db.addons.map(a=>{const ex=(p.addons||[]).find(o=>o.id===a.id),cur=ex?Math.min(a.max,ex.max):a.max;return `<div class="addon-choice"><label style="display:flex;align-items:center;gap:8px;flex:1;cursor:pointer;margin:0"><input type="checkbox" data-editaddon="${a.id}" ${ex?'checked':''}><span><b>${esc(a.name)}</b><div class="meta">+ ${money(a.price)} · limite global ${a.max}</div></span></label><div class="addon-counter"><button type="button" data-editaddon-minus="${a.id}">−</button><span id="editAddonMax_${a.id}">${cur}</span><button type="button" data-editaddon-plus="${a.id}">+</button></div></div>`}).join(''):'<span class="meta">Nenhum adicional cadastrado.</span>'}<p class="meta" style="margin-top:4px">Marque os adicionais permitidos e use +/− para definir quantas unidades este produto aceita de cada um.</p></div></div>`:''}
  ${fichaCustoHtml(p)}<div class="cardbox" style="margin-top:14px"><div class="row" style="align-items:center"><h3 style="margin:0">📋 Ficha técnica</h3>${(p.recipe||[]).length?`<button type="button" class="btn" id="viewCompositionBtn" style="width:auto;padding:6px 12px;font-size:12px">📋 Ver composição completa</button>`:''}</div>
- <div class="field" style="margin-top:8px"><label>Itens (matérias-primas, PI ou outros produtos do cardápio)</label><div id="recipeList">${(p.recipe||[]).length?p.recipe.map((r,idx)=>{const info=recipeItemInfo(r);return `<div class="itemrow itemrow-clickable" data-recipeidx="${idx}" style="cursor:pointer"><div class="row"><b>${info.icon} ${esc(info.name)}</b><span class="meta">${r.qty} ${esc(info.unit)}</span></div><button type="button" class="btn" data-delrecipe="${idx}" style="margin-top:8px">Remover</button><div class="meta" style="opacity:.65;margin-top:4px">Toque para alterar item ou quantidade ›</div></div>`}).join(''):'<p class="meta">Nenhum item na receita.</p>'}</div><button type="button" class="btn" id="addRecipeBtn">+ Adicionar item à ficha técnica</button><p class="meta" style="margin-top:6px">💡 Para criar um combo: cadastre este produto como PA, deixe a descrição explicando o que está incluso (ela sairá impressa na comanda) e adicione aqui os produtos que fazem parte dele — o estoque de cada um é descontado automaticamente quando o combo é vendido.</p></div>
+ <div class="field" style="margin-top:8px"><label>Itens (matérias-primas, PI ou outros produtos do cardápio)</label><div id="recipeList">${(p.recipe||[]).length?p.recipe.map((r,idx)=>{const info=recipeItemInfo(r);return `<div class="itemrow itemrow-clickable" data-recipeidx="${idx}" style="cursor:pointer"><div class="row"><b>${info.icon} ${esc(info.name)}</b><span class="meta">${r.qty} ${esc(recipeUnitLabel(r)||info.unit)}</span></div><button type="button" class="btn" data-delrecipe="${idx}" style="margin-top:8px">Remover</button><div class="meta" style="opacity:.65;margin-top:4px">Toque para alterar item ou quantidade ›</div></div>`}).join(''):'<p class="meta">Nenhum item na receita.</p>'}</div><button type="button" class="btn" id="addRecipeBtn">+ Adicionar item à ficha técnica</button><p class="meta" style="margin-top:6px">💡 Para criar um combo: cadastre este produto como PA, deixe a descrição explicando o que está incluso (ela sairá impressa na comanda) e adicione aqui os produtos que fazem parte dele — o estoque de cada um é descontado automaticamente quando o combo é vendido.</p></div>
  </div>
  <div class="cardbox" style="margin-top:14px"><h3>👁️ Visibilidade</h3>
  <label class="chip"><input type="checkbox" id="epShowStock" ${p.showStock?'checked':''}> Exibir estoque ao cliente</label>
@@ -2784,7 +2819,7 @@ function renderEditProductModal(){
 }
 function renderProductCompositionModal(){
  const p=db.products.find(x=>x.id===window.viewingComposition);if(!p)return '';
- const rows=(p.recipe||[]).map(r=>{const info=recipeItemInfo(r);return {name:info.name,unit:info.unit,icon:info.icon,qty:r.qty}});
+ const rows=(p.recipe||[]).map(r=>{const info=recipeItemInfo(r);return {name:info.name,unit:recipeUnitLabel(r)||info.unit,icon:info.icon,qty:r.qty}});
  return `<div class="overlay show"><div class="panel">
  <div class="head"><h2>Composição · ${esc(p.name)}</h2><button class="x" id="closeCompositionX">×</button></div>
  ${p.desc?`<p class="meta" style="margin-top:-6px">${esc(p.desc)}</p>`:''}
@@ -3063,7 +3098,7 @@ function reservedQtyFor(type,itemObj){
    const p=db.products.find(pp=>pp.id===x.productId);
    if(!p||!productHasRecipe(p))return;
    const r=p.recipe.find(rr=>rr.ingredientId===itemObj.id);
-   if(r)sum+=(Number(r.qty)||0)*(Number(x.qty)||0);
+   if(r)sum+=recipeQtyBase(r)*(Number(x.qty)||0);
   })});
  }
  return sum;
@@ -3408,7 +3443,7 @@ function collectExpDraft(){
   d.info.desc=g('expDesc').value;d.info.lowStock=Math.max(0,Number(g('expLow').value)||0);
   if(g('expStock'))d.info.stock=Math.max(0,Number(g('expStock').value)||0);
  }
- d.recipe.forEach((r,i)=>{const q=document.querySelector('[data-fx-qty="'+i+'"]');if(q)r.qty=Math.max(0,Number(q.value)||0)});
+ d.recipe.forEach((r,i)=>{const q=document.querySelector('[data-fx-qty="'+i+'"]');if(q)r.qty=Math.max(0,Number(q.value)||0);const us=document.querySelector('[data-fx-unit="'+i+'"]');if(us&&r.kind!=='pi'){const ing=db.ingredients.find(x=>x.id===r.ingredientId);if(ing&&us.value&&us.value!==ing.unit)r.unit=us.value;else delete r.unit}});
  if(document.querySelector('[data-ex-addon]')){
   d.addons=[...document.querySelectorAll('[data-ex-addon]:checked')].map(x=>{const aid=x.dataset.exAddon;const a=db.addons.find(y=>y.id===aid);const mi=document.querySelector('[data-ex-max="'+aid+'"]');return {id:aid,max:Math.max(1,Math.min(a?a.max:1,Number(mi?.value)||1))}});
  }
@@ -3428,8 +3463,8 @@ function renderProdExpandRow(p){
  const itemName=r=>{if(r.kind==='pi'){const sub=db.products.find(x=>x.id===r.productId);return sub?sub.name:'PI removido'}const ing=db.ingredients.find(x=>x.id===r.ingredientId);return ing?ing.name:'Item removido'};
  const itemTipo=r=>r.kind==='pi'?'PI':(isInsumoIngredient(db.ingredients.find(x=>x.id===r.ingredientId))?'Insumo':'Matéria-prima');
  const itemUnit=r=>r.kind==='pi'?'un':(db.ingredients.find(x=>x.id===r.ingredientId)?.unit||'');
- const itemCost=r=>{const q=Number(r.qty)||0;if(r.kind==='pi'){const sub=db.products.find(x=>x.id===r.productId);return sub?productUnitCost(sub)*q:0}const ing=db.ingredients.find(x=>x.id===r.ingredientId);return (Number(ing?.cost)||0)*q};
- const fxRows=d.recipe.map((r,i)=>`<tr><td>${r.kind!=='pi'&&db.ingredients.some(x=>x.id===r.ingredientId)?`<a href="#" data-fx-edit="${r.ingredientId}" title="Editar esta matéria-prima (custo, unidade, estoque...)" style="color:inherit;text-decoration:underline dotted;cursor:pointer">${esc(itemName(r))} ✏️</a>`:esc(itemName(r))}</td><td>${itemTipo(r)}</td><td><input type="number" min="0" step="any" data-fx-qty="${i}" value="${Number(r.qty)||0}" style="width:70px"> ${esc(itemUnit(r))}</td><td style="text-align:right" data-fx-cost="${i}">${money(itemCost(r))}</td><td style="text-align:center"><button type="button" class="icon-btn" data-fx-del="${i}" title="Remover">🗑️</button></td></tr>`).join('');
+ const itemCost=r=>expItemCost(r);
+ const fxRows=d.recipe.map((r,i)=>`<tr><td>${r.kind!=='pi'&&db.ingredients.some(x=>x.id===r.ingredientId)?`<a href="#" data-fx-edit="${r.ingredientId}" title="Editar esta matéria-prima (custo, unidade, estoque...)" style="color:inherit;text-decoration:underline dotted;cursor:pointer">${esc(itemName(r))} ✏️</a>`:esc(itemName(r))}</td><td>${itemTipo(r)}</td><td><input type="number" min="0" step="any" data-fx-qty="${i}" value="${Number(r.qty)||0}" style="width:70px"> ${expUnitSelect(r,i)}</td><td style="text-align:right" data-fx-cost="${i}">${money(itemCost(r))}</td><td style="text-align:center"><button type="button" class="icon-btn" data-fx-del="${i}" title="Remover">🗑️</button></td></tr>`).join('');
  const ingOpts=db.ingredients.filter(x=>x.active!==false).map(x=>`<option value="ing|${x.id}">${esc(x.name)}${isInsumoIngredient(x)?' (insumo)':''}</option>`).join('');
  const piOpts=db.products.filter(x=>x.type==='pi'&&x.id!==p.id).map(x=>`<option value="pi|${x.id}">${esc(x.name)} (PI)</option>`).join('');
  const cats=db.categories.map(c=>`<option value="${c.id}" ${c.id===d.info.cat?'selected':''}>${esc(c.name)}</option>`).join('');
@@ -4123,6 +4158,7 @@ function renderRecipeDialog(){
   `<div class="field"><label>Matéria-prima</label><select id="recipeIngredientSelect">${[...(db.materiaSections||[]),{id:'',name:'Sem seção'}].map(sec=>({sec,items:db.ingredients.filter(ing=>(ing.section||'')===sec.id)})).filter(g=>g.items.length).map(g=>`<optgroup label="${esc(g.sec.name)}">${g.items.map(ing=>`<option value="${ing.id}" ${cur&&cur.kind!=='pi'&&cur.ingredientId===ing.id?'selected':''}>${esc(ing.name)} (${esc(ing.unit)})</option>`).join('')}</optgroup>`).join('')||'<option disabled>Nenhuma matéria-prima cadastrada</option>'}</select></div>`
  }
  <div class="field"><label>Quantidade</label><input autocomplete="off" id="recipeQty" type="number" step=".01" value="${cur?cur.qty:1}" min="0.01" placeholder="1"></div>
+ ${kind==='materia'?'<div class="field"><label>Unidade usada na ficha</label><select id="recipeUnitSelect"></select></div>':''}
  <button class="primary" id="confirmRecipeAdd">${isEdit?'Salvar alterações':'Adicionar à ficha técnica'}</button>
  ${isEdit?`<button class="ghost" id="removeRecipeItem">Remover item da ficha técnica</button>`:''}
  </div></div>`;
@@ -4366,6 +4402,7 @@ document.querySelectorAll('[data-fx-del]').forEach(e=>e.onclick=async()=>{
 });
 bindSugButtons();
 document.querySelectorAll('[data-fx-qty]').forEach(e=>e.addEventListener('input',updateExpMargin));
+document.querySelectorAll('[data-fx-unit]').forEach(e=>e.addEventListener('change',updateExpMargin));
 document.querySelectorAll('[data-ex-save]').forEach(e=>e.onclick=()=>saveExpDraft());
 document.querySelectorAll('[data-ex-close]').forEach(e=>e.onclick=async()=>{if(expDirty()&&!await uiConfirm('Fechar sem salvar as alterações?'))return;window.expandedProd=null;window.expDraft=null;render()});
 document.getElementById('expPrice')?.addEventListener('input',moneyMaskOnInput);
@@ -4641,6 +4678,7 @@ document.querySelectorAll('[data-addon-minus]').forEach(e=>e.onclick=()=>{let ai
  document.getElementById('addRecipeBtn')?.addEventListener('click',()=>{window.recipeForProduct=window.editingProduct;window.editingRecipeIdx=null;window.recipeDraftKind=null;overlay='recipeDialog';render()});
  document.querySelectorAll('[data-recipeidx]').forEach(e=>e.onclick=(ev)=>{if(ev.target.closest('button'))return;let p=db.products.find(x=>x.id===window.editingProduct);if(!p)return;let idx=Number(e.dataset.recipeidx);if(idx<0||idx>=(p.recipe||[]).length)return;window.recipeForProduct=window.editingProduct;window.editingRecipeIdx=idx;window.recipeDraftKind=null;overlay='recipeDialog';render()});
  document.querySelectorAll('[data-recipekind]').forEach(e=>e.onclick=()=>{window.recipeDraftKind=e.dataset.recipekind;render()});
+ (function(){const sel=document.getElementById('recipeIngredientSelect'),us=document.getElementById('recipeUnitSelect');if(!sel||!us)return;const rp=db.products.find(x=>x.id===window.recipeForProduct);const cur=rp&&Number.isInteger(window.editingRecipeIdx)?(rp.recipe||[])[window.editingRecipeIdx]:null;const fill=()=>{const ing=db.ingredients.find(i=>i.id===sel.value);const ch=ing?recipeUnitChoices(ing.unit):[];const want=(cur&&cur.ingredientId===sel.value&&cur.unit)||(ing&&ing.unit);us.innerHTML=ch.map(u=>`<option value="${esc(u)}" ${u===want?'selected':''}>${esc(u)}</option>`).join('');us.parentElement.style.display=ch.length>1?'':'none'};sel.addEventListener('change',fill);fill()})();
  document.getElementById('confirmRecipeAdd')?.addEventListener('click',()=>{
   let p=db.products.find(x=>x.id===window.recipeForProduct);if(!p)return;
   const idx=window.editingRecipeIdx,isEdit=Number.isInteger(idx)&&p.recipe&&idx>=0&&idx<p.recipe.length;
@@ -4659,7 +4697,8 @@ document.querySelectorAll('[data-addon-minus]').forEach(e=>e.onclick=()=>{let ai
   }else{
    let ingId=document.getElementById('recipeIngredientSelect')?.value;
    if(!ingId)return;
-   newItem={id:existingId||uuidLike(),kind:'materia',ingredientId:ingId,qty};
+   const ingObj=db.ingredients.find(i=>i.id===ingId);const uv=document.getElementById('recipeUnitSelect')?.value;
+   newItem={id:existingId||uuidLike(),kind:'materia',ingredientId:ingId,qty,...(uv&&ingObj&&uv!==ingObj.unit?{unit:uv}:{})};
   }
   const sameItem=r=>newItem.kind==='pi'?(r.kind==='pi'&&r.productId===newItem.productId):(r.kind!=='pi'&&r.ingredientId===newItem.ingredientId);
   if(isEdit){
