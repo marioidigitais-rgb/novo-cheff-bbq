@@ -1380,6 +1380,31 @@ function getIngredientAvailable(ingredientId){
  }
 }
 function productHasRecipe(p){return !!(p&&Array.isArray(p.recipe)&&p.recipe.length>0)}
+// Quantos produtos esta linha da ficha permite fazer, e o motivo quando for zero.
+function recipeLineCap(r){
+ const info=recipeItemInfo(r);
+ const qty=recipeQtyBase(r);
+ if(!(qty>0))return {cap:0,name:info.name,note:'quantidade não informada na ficha'};
+ if(r.kind==='pi'){
+  const sub=db.products.find(x=>x.id===r.productId);
+  if(!sub)return {cap:0,name:info.name,note:'produto removido'};
+  if(!sub.active)return {cap:0,name:info.name,note:'produto inativo'};
+  const a=getProductStock(sub);
+  return {cap:Math.floor(a/qty),name:info.name,note:'estoque do PI: '+a};
+ }
+ const ing=db.ingredients.find(i=>i.id===r.ingredientId);
+ if(!ing)return {cap:0,name:info.name,note:'matéria-prima removida'};
+ if(!ing.active)return {cap:0,name:info.name,note:'matéria-prima inativa'};
+ const a=getIngredientAvailable(ing.id);
+ return {cap:Math.floor(a/qty),name:info.name,note:'saldo: '+a+' '+(ing.unit||'')};
+}
+// Linha da ficha que mais limita o estoque do produto (null se não tiver ficha).
+function productStockLimiter(p){
+ if(!productHasRecipe(p))return null;
+ let best=null;
+ p.recipe.forEach(r=>{const c=recipeLineCap(r);if(!best||c.cap<best.cap)best=c});
+ return best;
+}
 function productTypeLabel(p){return p&&p.type==='pi'?'🧾 PI':'🍔 PA'}
 function productRecipeIncludesPi(pid,targetPid,seen){
  seen=seen||new Set();
@@ -1582,7 +1607,7 @@ function fichaCustoHtml(p){
  const sug=suggestedPrice(b.total);
  const pct=b.price>0?(b.margin/b.price*100):0;
  const stock=productHasRecipe(p)?getProductStock(p):null;
- return `<div class="cardbox" style="margin-top:14px"><h3 style="margin:0 0 6px">💰 Custo e preço de venda</h3>${row('Matérias-primas',money(b.materias))}${row('Insumos (embalagens)',money(b.insumos))}${row('Produtos intermediários (PI)',money(b.pis))}${p.type==='pi'?'':row(servicoLabel,money(b.servicos))}${b.extras>0?row('Custos adicionais (carvão, gás, entrega...)',money(b.extras)):''}<div class="row" style="margin-top:8px;border-top:1px solid var(--line);padding-top:6px"><b>Custo total</b><b>${money(b.total)}</b></div><div class="row" style="font-size:13px;margin-top:8px"><span>Margem desejada</span><span><input id="fichaTargetMargin" type="number" min="0" max="94" step="1" value="${targetMarginPct()}" style="width:70px;padding:4px"> %</span></div><div class="row" style="font-size:13px;margin-top:3px"><span>Preço sugerido</span><b id="fichaSugestao">${sug?money(sug):'—'}</b></div><div class="row" style="font-size:13px;margin-top:3px"><span>Preço de venda atual</span><span>${money(b.price)}</span></div><div class="row" style="font-size:13px;margin-top:3px"><span>Lucro por unidade</span><span id="fichaLucro" style="color:${b.margin>=0?'var(--ok)':'#c0392b'}">${money(b.margin)} (${pct.toFixed(1)}%)</span></div>${stock!==null?`<div class="row" style="font-size:13px;margin-top:6px"><span>Estoque disponível (pelos insumos e matérias-primas)</span><b>${stock}</b></div>`:''}<div class="row" style="margin-top:8px"><button type="button" class="btn" id="goDespesas" style="font-size:12px">+ Cadastrar despesas fixas</button></div></div>`;
+ return `<div class="cardbox" style="margin-top:14px"><h3 style="margin:0 0 6px">💰 Custo e preço de venda</h3>${row('Matérias-primas',money(b.materias))}${row('Insumos (embalagens)',money(b.insumos))}${row('Produtos intermediários (PI)',money(b.pis))}${p.type==='pi'?'':row(servicoLabel,money(b.servicos))}${b.extras>0?row('Custos adicionais (carvão, gás, entrega...)',money(b.extras)):''}<div class="row" style="margin-top:8px;border-top:1px solid var(--line);padding-top:6px"><b>Custo total</b><b>${money(b.total)}</b></div><div class="row" style="font-size:13px;margin-top:8px"><span>Margem desejada</span><span><input id="fichaTargetMargin" type="number" min="0" max="94" step="1" value="${targetMarginPct()}" style="width:70px;padding:4px"> %</span></div><div class="row" style="font-size:13px;margin-top:3px"><span>Preço sugerido</span><b id="fichaSugestao">${sug?money(sug):'—'}</b></div><div class="row" style="font-size:13px;margin-top:3px"><span>Preço de venda atual</span><span>${money(b.price)}</span></div><div class="row" style="font-size:13px;margin-top:3px"><span>Lucro por unidade</span><span id="fichaLucro" style="color:${b.margin>=0?'var(--ok)':'#c0392b'}">${money(b.margin)} (${pct.toFixed(1)}%)</span></div>${stock!==null?`<div class="row" style="font-size:13px;margin-top:6px"><span>Estoque disponível (pelos insumos e matérias-primas)</span><b>${stock}</b></div>`:''}${(()=>{const lim=stock!==null?productStockLimiter(p):null;return lim?`<div class="row" style="font-size:13px;margin-top:3px"><span>Item que limita o estoque</span><b style="color:${lim.cap>0?'var(--cream)':'#e28584'}">${esc(lim.name)} <span class="meta">(${esc(lim.note)})</span></b></div>`:''})()}<div class="row" style="margin-top:8px"><button type="button" class="btn" id="goDespesas" style="font-size:12px">+ Cadastrar despesas fixas</button></div></div>`;
 }
 function uiDialog({title='',message='',input=null,okText='Confirmar',cancelText='Cancelar',alertOnly=false}){
  return new Promise(resolve=>{
@@ -2881,7 +2906,7 @@ function renderEditProductModal(){
  </div>
  ${curType!=='pi'?`<div class="cardbox" style="margin-top:14px"><h3>➕ Adicionais</h3><div class="field"><label>Adicionais disponíveis neste produto</label>${db.addons.length?db.addons.map(a=>{const ex=(p.addons||[]).find(o=>o.id===a.id),cur=ex?Math.min(a.max,ex.max):a.max;return `<div class="addon-choice"><label style="display:flex;align-items:center;gap:8px;flex:1;cursor:pointer;margin:0"><input type="checkbox" data-editaddon="${a.id}" ${ex?'checked':''}><span><b>${esc(a.name)}</b><div class="meta">+ ${money(a.price)} · limite global ${a.max}</div></span></label><div class="addon-counter"><button type="button" data-editaddon-minus="${a.id}">−</button><span id="editAddonMax_${a.id}">${cur}</span><button type="button" data-editaddon-plus="${a.id}">+</button></div></div>`}).join(''):'<span class="meta">Nenhum adicional cadastrado.</span>'}<p class="meta" style="margin-top:4px">Marque os adicionais permitidos e use +/− para definir quantas unidades este produto aceita de cada um.</p></div></div>`:''}
  ${fichaCustoHtml(p)}<div class="cardbox" style="margin-top:14px"><div class="row" style="align-items:center"><h3 style="margin:0">📋 Ficha técnica</h3>${(p.recipe||[]).length?`<button type="button" class="btn" id="viewCompositionBtn" style="width:auto;padding:6px 12px;font-size:12px">📋 Ver composição completa</button>`:''}</div>
- <div class="field" style="margin-top:8px"><label>Itens (matérias-primas, PI ou outros produtos do cardápio)</label><div id="recipeList">${(p.recipe||[]).length?p.recipe.map((r,idx)=>{const info=recipeItemInfo(r);return `<div class="itemrow itemrow-clickable" data-recipeidx="${idx}" style="cursor:pointer"><div class="row"><b>${info.icon} ${esc(info.name)}</b><span class="meta">${r.qty} ${esc(recipeUnitLabel(r)||info.unit)}</span></div><button type="button" class="btn" data-delrecipe="${idx}" style="margin-top:8px">Remover</button><div class="meta" style="opacity:.65;margin-top:4px">Toque para alterar item ou quantidade ›</div></div>`}).join(''):'<p class="meta">Nenhum item na receita.</p>'}</div><button type="button" class="btn" id="addRecipeBtn">+ Adicionar item à ficha técnica</button><p class="meta" style="margin-top:6px">💡 Para criar um combo: cadastre este produto como PA, deixe a descrição explicando o que está incluso (ela sairá impressa na comanda) e adicione aqui os produtos que fazem parte dele — o estoque de cada um é descontado automaticamente quando o combo é vendido.</p></div>
+ <div class="field" style="margin-top:8px"><label>Itens (matérias-primas, PI ou outros produtos do cardápio)</label><div id="recipeList">${(p.recipe||[]).length?p.recipe.map((r,idx)=>{const info=recipeItemInfo(r);const cp=recipeLineCap(r);return `<div class="itemrow itemrow-clickable" data-recipeidx="${idx}" style="cursor:pointer"><div class="row"><b>${info.icon} ${esc(info.name)}</b><span class="meta">${r.qty} ${esc(recipeUnitLabel(r)||info.unit)}</span><div class="meta" style="color:${cp.cap>0?'var(--dim)':'#e28584'};font-weight:${cp.cap>0?400:700}">${cp.cap>0?`dá para ${cp.cap} un.`:'⚠️ zera o produto'} · ${esc(cp.note)}</div></div><button type="button" class="btn" data-delrecipe="${idx}" style="margin-top:8px">Remover</button><div class="meta" style="opacity:.65;margin-top:4px">Toque para alterar item ou quantidade ›</div></div>`}).join(''):'<p class="meta">Nenhum item na receita.</p>'}</div><button type="button" class="btn" id="addRecipeBtn">+ Adicionar item à ficha técnica</button><p class="meta" style="margin-top:6px">💡 Para criar um combo: cadastre este produto como PA, deixe a descrição explicando o que está incluso (ela sairá impressa na comanda) e adicione aqui os produtos que fazem parte dele — o estoque de cada um é descontado automaticamente quando o combo é vendido.</p></div>
  </div>
  <div class="cardbox" style="margin-top:14px"><h3>👁️ Visibilidade</h3>
  <label class="chip"><input type="checkbox" id="epShowStock" ${p.showStock?'checked':''}> Exibir estoque ao cliente</label>
